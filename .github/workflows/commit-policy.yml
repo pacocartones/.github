@@ -2,9 +2,13 @@ name: Commit policy
 
 # Reusable, for pull_request events. Checks the new commits of the pull request only
 # (base..head, never the history before):
-#  1. A commit whose author or committer looks like the maintainer (the maintainer name
-#     or login, or the login's GitHub noreply address) must use exactly the maintainer
-#     name and email.
+#  1. A commit whose author or committer looks like the maintainer must use exactly the
+#     maintainer name and email, or exactly one of the `extra-identities` pairs. It looks
+#     like the maintainer when a name or email is the maintainer name or login, the
+#     maintainer email or the login's GitHub noreply address, a name or email of an
+#     `extra-identities` pair, or when it matches `maintainer-patterns` (by default the
+#     tool and agent identities "maintainer", "agent:*" and @hq.local, which must never
+#     author maintainer commits).
 #  2. Such a commit carries no AI co-author trailer or "generated with/by" footer.
 #     Other contributors keep their own identities and attribution choices.
 #  3. A pull request from a branch of the repository itself uses a branch name that
@@ -33,6 +37,14 @@ on:
         description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z), plus the shared exemptions for tool branches (bot/*, codex-security/arp_<hex32>, changeset-release/main, gh-pages).
         type: string
         default: '^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|[a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|release/v[0-9]+\.[0-9]+\.[0-9]+|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$'
+      maintainer-patterns:
+        description: Extended regular expression, matched case-insensitively against each author and committer name and email; a match also marks the commit as a maintainer commit. It catches tool or agent identities that must never author maintainer commits, so such a commit must use a maintainer identity. The default catches the names "maintainer" and "agent:*" and addresses ending in @hq.local. Empty matches nothing.
+        type: string
+        default: '^(maintainer|agent:.*)$|@hq\.local$'
+      extra-identities:
+        description: Newline-separated "Name <email>" pairs that are also valid maintainer identities (for example a second maintainer, one line per address). Their names and emails also mark a commit as a maintainer commit. Default empty.
+        type: string
+        default: ''
 
 permissions: {}
 
@@ -58,6 +70,8 @@ jobs:
           MAINTAINER_EMAIL: ${{ inputs.maintainer-email }}
           MAINTAINER_LOGIN: ${{ inputs.maintainer-login }}
           BRANCH_PATTERN: ${{ inputs.branch-pattern }}
+          MAINTAINER_PATTERNS: ${{ inputs.maintainer-patterns }}
+          EXTRA_IDENTITIES: ${{ inputs.extra-identities }}
         shell: bash
         run: |
           set -euo pipefail
@@ -72,18 +86,49 @@ jobs:
           login_l="$(lower "$MAINTAINER_LOGIN")"
           email_l="$(lower "$MAINTAINER_EMAIL")"
           noreply_l="${login_l}@users.noreply.github.com"
+          patterns="${MAINTAINER_PATTERNS:-}"
 
           fail=0
+          # Valid maintainer identities: the maintainer pair, then each "Name <email>" line of EXTRA_IDENTITIES.
+          valid_names=("$MAINTAINER_NAME"); valid_emails=("$MAINTAINER_EMAIL")
+          pair_re='^[[:space:]]*([^<>]*[^<>[:space:]])[[:space:]]*<([^<>[:space:]]+)>[[:space:]]*$'
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            [[ "$line" =~ ^[[:space:]]*$ ]] && continue
+            if [[ "$line" =~ $pair_re ]]; then
+              valid_names+=("${BASH_REMATCH[1]}"); valid_emails+=("${BASH_REMATCH[2]}")
+            else
+              echo "::error title=Extra identities::'$line' is not a \"Name <email>\" pair; fix the extra-identities input."
+              fail=1
+            fi
+          done <<< "${EXTRA_IDENTITIES:-}"
+          accepted=''
+          for i in "${!valid_names[@]}"; do accepted="${accepted:+$accepted or }'${valid_names[$i]} <${valid_emails[$i]}>'"; done
+
           while IFS= read -r sha; do
             [ -n "$sha" ] || continue
             maintainer=0
             for pair in "$(git log -1 --format='%an|%ae' "$sha")" "$(git log -1 --format='%cn|%ce' "$sha")"; do
               name="${pair%%|*}"; email="${pair#*|}"
               n="$(lower "$name")"; e="$(lower "$email")"
+              looks=0
               if [ "$n" = "$name_l" ] || [ "$n" = "$login_l" ] || [ "$e" = "$email_l" ] || [ "$e" = "$noreply_l" ] || [ "${e#*+}" = "$noreply_l" ]; then
+                looks=1
+              elif [ -n "$patterns" ] && { printf '%s' "$name" | grep -Eiq -- "$patterns" || printf '%s' "$email" | grep -Eiq -- "$patterns"; }; then
+                looks=1
+              else
+                for i in "${!valid_names[@]}"; do
+                  if [ "$n" = "$(lower "${valid_names[$i]}")" ] || [ "$e" = "$(lower "${valid_emails[$i]}")" ]; then looks=1; break; fi
+                done
+              fi
+              if [ "$looks" -eq 1 ]; then
                 maintainer=1
-                if [ "$name" != "$MAINTAINER_NAME" ] || [ "$email" != "$MAINTAINER_EMAIL" ]; then
-                  echo "::error title=Maintainer identity::${sha:0:10} is written as '$name <$email>'; use '$MAINTAINER_NAME <$MAINTAINER_EMAIL>' (git config user.name and user.email)."
+                valid=0
+                for i in "${!valid_names[@]}"; do
+                  if [ "$name" = "${valid_names[$i]}" ] && [ "$email" = "${valid_emails[$i]}" ]; then valid=1; break; fi
+                done
+                if [ "$valid" -eq 0 ]; then
+                  echo "::error title=Maintainer identity::${sha:0:10} is written as '$name <$email>'; use $accepted (git config user.name and user.email)."
                   fail=1
                 fi
               fi

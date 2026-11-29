@@ -34,7 +34,7 @@ function inputDefault(name) {
 const SCRIPT = policyScript(WORKFLOW);
 const PACO = { name: 'Paco Cartones', email: '253313177+pacocartones@users.noreply.github.com' };
 
-function run({ name, email, message = 'change', branch, headRepo = 'pacocartones/repo', prAuthor = 'someone', pr = true }) {
+function run({ name, email, message = 'change', branch, headRepo = 'pacocartones/repo', prAuthor = 'someone', pr = true, extraIdentities }) {
   const dir = mkdtempSync(join(tmpdir(), 'commit-policy-'));
   try {
     const git = (args, env = {}) => execFileSync('git', args, { cwd: dir, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
@@ -60,6 +60,8 @@ function run({ name, email, message = 'change', branch, headRepo = 'pacocartones
         MAINTAINER_EMAIL: inputDefault('maintainer-email'),
         MAINTAINER_LOGIN: inputDefault('maintainer-login'),
         BRANCH_PATTERN: inputDefault('branch-pattern'),
+        MAINTAINER_PATTERNS: inputDefault('maintainer-patterns'),
+        EXTRA_IDENTITIES: extraIdentities ?? inputDefault('extra-identities'),
         GITHUB_HEAD_REF: branch ?? '',
         GITHUB_EVENT_PATH: branch ? event : '',
         GITHUB_REPOSITORY: 'pacocartones/repo',
@@ -79,6 +81,8 @@ test('the inputs default to the maintainer identity and the branch naming rule',
   assert.equal(inputDefault('branch-pattern'),
     `^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|${version})-)+([a-z0-9]+|${version})|[a-z0-9]+|${version})|release/${version}` +
     `|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$`);
+  assert.equal(inputDefault('maintainer-patterns'), String.raw`^(maintainer|agent:.*)$|@hq\.local$`);
+  assert.equal(inputDefault('extra-identities'), '');
 });
 
 // One table of real branch names (public repositories of the account, last 30 days): every one the
@@ -186,4 +190,65 @@ test('outside a pull request there is nothing to check', () => {
   const r = run({ ...PACO, message: 'x\n\nCo-Authored-By: Claude <noreply@anthropic.com>', pr: false });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /Not a pull request event/);
+});
+
+test('tool and agent identities count as maintainer commits and fail unless they use the maintainer identity', () => {
+  for (const id of [
+    { name: 'agent:docs', email: PACO.email },
+    { name: 'Agent:Release', email: 'release@example.com' },
+    { name: 'Someone', email: 'x@hq.local' },
+    { name: 'Someone', email: 'X@HQ.LOCAL' },
+    { name: 'maintainer', email: 'm@example.com' },
+    { name: 'Maintainer', email: 'm@example.com' },
+  ]) {
+    const r = run(id);
+    assert.equal(r.code, 1, `${id.name} <${id.email}>\n${r.out}`);
+    assert.match(r.out, /Maintainer identity/);
+    assert.ok(r.out.includes(`use '${PACO.name} <${PACO.email}>'`), r.out);
+  }
+});
+
+test('the default patterns do not catch names or addresses that only contain the words', () => {
+  for (const id of [{ name: 'Maintainer Team', email: 'team@example.com' }, { name: 'Ana', email: 'ana@hq.local.example.com' }, { name: 'Reagent:x', email: 'r@example.com' }]) {
+    const r = run(id);
+    assert.equal(r.code, 0, `${id.name} <${id.email}>\n${r.out}`);
+  }
+});
+
+test('an outside contributor still passes, with an AI co-author trailer too', () => {
+  for (const message of ['fix: thing', 'fix: thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>']) {
+    const r = run({ name: 'Ana', email: 'ana@example.com', message });
+    assert.equal(r.code, 0, `${message}\n${r.out}`);
+  }
+});
+
+const EXTRA = 'Bea Example <bea@example.com>\nBea Example <bea@hq.local>';
+
+test('with extra-identities, either listed pair passes and the maintainer pair still passes', () => {
+  for (const id of [{ name: 'Bea Example', email: 'bea@example.com' }, { name: 'Bea Example', email: 'bea@hq.local' }, PACO]) {
+    const r = run({ ...id, extraIdentities: EXTRA });
+    assert.equal(r.code, 0, `${id.name} <${id.email}>\n${r.out}`);
+  }
+});
+
+test('with extra-identities, the listed name with another address fails and lists the accepted pairs', () => {
+  for (const id of [{ name: 'Bea Example', email: 'bea@other.example.com' }, { name: 'bea example', email: 'bea@example.com' }, { name: 'Someone', email: 'bea@example.com' }]) {
+    const r = run({ ...id, extraIdentities: EXTRA });
+    assert.equal(r.code, 1, `${id.name} <${id.email}>\n${r.out}`);
+    assert.match(r.out, /Maintainer identity/);
+    assert.ok(r.out.includes(`use '${PACO.name} <${PACO.email}>' or 'Bea Example <bea@example.com>' or 'Bea Example <bea@hq.local>'`), r.out);
+  }
+});
+
+test('with extra-identities, an AI trailer on a listed pair fails', () => {
+  const r = run({ name: 'Bea Example', email: 'bea@example.com', message: 'fix: thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>', extraIdentities: EXTRA });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /AI attribution/);
+  assert.doesNotMatch(r.out, /Maintainer identity/);
+});
+
+test('an extra-identities line that is not a Name <email> pair fails', () => {
+  const r = run({ ...PACO, extraIdentities: 'Bea Example <bea@example.com>\nbea@example.com' });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Extra identities/);
 });
