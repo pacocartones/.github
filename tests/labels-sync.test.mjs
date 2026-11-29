@@ -113,6 +113,32 @@ const checks = (calls) => calls.filter((c) => c.startsWith('api | graphql') || /
 const QUERY = 'query($owner:String!,$name:String!,$label:String!){repository(owner:$owner,name:$name){label(name:$label){name issues{totalCount} pullRequests{totalCount}}}}';
 const useCheck = (label) => `api | graphql | -f | query=${QUERY} | -f | owner=pacocartones | -f | name=repo | -f | label=${label}`;
 
+// The job's permissions, exactly: dropping one fails here. contents: read for the checkout,
+// issues: write to create, update and delete labels, pull-requests: read for the prune use check
+// (pullRequests.totalCount; without it the query is refused and no label is ever pruned).
+// The README states the same list and grants it in the caller example, since a called workflow
+// cannot have more permissions than its caller.
+const PERMISSIONS = ['contents: read', 'issues: write', 'pull-requests: read'];
+
+test('job sync asks for exactly contents: read, issues: write and pull-requests: read', () => {
+  const lines = WORKFLOW.split('\n');
+  assert.ok(lines.includes('permissions: {}'), 'nothing at the top');
+  const job = lines.indexOf('  sync:');
+  assert.ok(job > 0, 'job sync exists');
+  const at = lines.findIndex((l, i) => i > job && l === '    permissions:');
+  assert.ok(at > job, 'job sync declares permissions');
+  const granted = [];
+  for (let i = at + 1; i < lines.length && (lines[i].trim() === '' || /^ {6}/.test(lines[i])); i++) {
+    const l = lines[i].replace(/\s+#.*$/, '').trim();
+    if (l && !l.startsWith('#')) granted.push(l);
+  }
+  assert.deepEqual(granted.sort(), [...PERMISSIONS].sort());
+  const readme = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../README.md'), 'utf8').replace(/\r\n/g, '\n');
+  const section = readme.slice(readme.indexOf('### labels-sync'), readme.indexOf('### ai-footer-strip'));
+  assert.ok(section.includes(`Permissions: ${PERMISSIONS.map((p) => `\`${p}\``).join(', ')}.`), 'the README Permissions line');
+  assert.ok(section.includes(`    permissions:\n${PERMISSIONS.map((p) => `      ${p}\n`).join('')}    uses: pacocartones/.github/.github/workflows/labels-sync.yml@`), 'the README caller example grants them');
+});
+
 test('the inputs default to the shared file, the extra file and no prune', () => {
   assert.equal(inputDefault('labels-file'), '.github/labels.tsv');
   assert.equal(inputDefault('extra-labels-file'), '.github/labels.extra.tsv');

@@ -152,7 +152,7 @@ The extra file holds the labels a repository declares on purpose on top of the s
 
 With `prune: true`, a label in neither file is deleted only when one GraphQL query for that label (`repository.label` with its `name`, `issues.totalCount` and `pullRequests.totalCount`, which count open and closed items; the label name is passed as a variable) succeeds without errors, returns the label by the same name and gives 0 for both counts. The counts are read from the label itself, not through the search API, whose index can lag behind a label just applied; `gh issue list --label` and `gh pr list --label` go through that search, so they are not used. If an issue or a pull request carries the label, it is kept and the run prints a warning naming it and whether an issue or a pull request carries it; if the query fails, returns errors, no label, another name or a count that is not a number, it is kept with a "use unknown" warning too. Declare it in the extra file to keep it on purpose. Prune reads at most 1000 labels: if `gh label list` returns 1000, the run prints a warning that pruning may be incomplete and skips prune. Prune does not run when a line has an invalid colour.
 
-Permissions: `contents: read`, `issues: write`.
+Permissions: `contents: read`, `issues: write`, `pull-requests: read`. The prune check reads each label's `pullRequests.totalCount`, which needs `pull-requests: read`: without it, in one run tested in a private repository, the query answered `label: null` with a `FORBIDDEN` error and every label was kept, so nothing was ever pruned (a public repository was not tested). The calling job has to grant all three, because a called workflow cannot have more permissions than its caller: GitHub refuses to start it.
 
 File format (both files): one label per line, tab-separated `name`, `color` (six hex digits, no `#`) and `description` (may be empty). Blank lines and lines starting with `#` are ignored.
 
@@ -178,6 +178,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: read
     uses: pacocartones/.github/.github/workflows/labels-sync.yml@<sha> # main 2026-11-26
     with:
       prune: ${{ inputs.prune }}

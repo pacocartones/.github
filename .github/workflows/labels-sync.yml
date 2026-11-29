@@ -37,6 +37,9 @@ jobs:
     permissions:
       contents: read
       issues: write
+      # The prune use check reads pullRequests.totalCount of each label. Without this the
+      # query is refused (FORBIDDEN, label: null), so the label is kept and none is ever pruned.
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
