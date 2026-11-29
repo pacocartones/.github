@@ -16,6 +16,11 @@ name: Commit policy
 #     vX.Y.Z segment, or release/vX.Y.Z; plus the shared exemptions bot/*, codex-security/arp_*,
 #     changeset-release/main and gh-pages, which exist only where a tool uses them). Branches in
 #     forks are not checked; Dependabot's dependabot/* branches are exempt when Dependabot opened them.
+#  4. A pull request opened by `maintainer-login` (compared case-insensitively) has a title that
+#     matches `title-pattern`: by default a Conventional Commits header with a type of the default
+#     branch-pattern, an optional (scope), an optional ! and ": <subject>". Other authors (outside
+#     contributors, Dependabot, Apps) are not checked. The title is read from the event file, so a
+#     rerun reads the old title: the caller runs on `edited` for a corrected title.
 # Ported from free-llm-api-hub's scripts/check-commit-policy.sh. tests/commit-policy.test.mjs
 # runs the script below as it is written here.
 on:
@@ -45,6 +50,10 @@ on:
         description: Newline-separated "Name <email>" pairs that are also valid maintainer identities (for example a second maintainer, one line per address). Their names and emails also mark a commit as a maintainer commit. Default empty.
         type: string
         default: ''
+      title-pattern:
+        description: 'Extended regular expression that the title of a pull request opened by maintainer-login must match, as one string. The default is a Conventional Commits header with a type of the default branch-pattern, an optional (scope) in a-z, 0-9, dot, underscore, slash and hyphen, an optional !, then ": " and a subject. Empty turns the title check off.'
+        type: string
+        default: '^(feat|fix|docs|data|test|ci|chore|refactor)(\([a-z0-9._/-]+\))?!?: [^[:space:]].*$'
       runner:
         description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
         type: string
@@ -76,6 +85,7 @@ jobs:
           BRANCH_PATTERN: ${{ inputs.branch-pattern }}
           MAINTAINER_PATTERNS: ${{ inputs.maintainer-patterns }}
           EXTRA_IDENTITIES: ${{ inputs.extra-identities }}
+          TITLE_PATTERN: ${{ inputs.title-pattern }}
         shell: bash
         run: |
           set -euo pipefail
@@ -151,6 +161,21 @@ jobs:
             if [ "$head_repo" = "${GITHUB_REPOSITORY:-}" ] && [ "$dependabot" -eq 0 ] && ! printf '%s' "$GITHUB_HEAD_REF" | grep -Eq -- "$BRANCH_PATTERN"; then
               echo "::error title=Branch name::The branch name '$GITHUB_HEAD_REF' does not match $BRANCH_PATTERN. Use <type>/<short-slug>, for example fix/broken-link or docs/pin-action-v1.8.0 (dots only in a vX.Y.Z segment), or release/vX.Y.Z; rename the branch and push again."
               fail=1
+            fi
+          fi
+
+          # The title is read from the event file, never pasted into this script; a pull request opened
+          # by the maintainer login (any case) must match TITLE_PATTERN as one string.
+          if [ -n "${TITLE_PATTERN:-}" ] && [ -f "${GITHUB_EVENT_PATH:-}" ]; then
+            pr_author="$(jq -r '.pull_request.user.login // empty' "$GITHUB_EVENT_PATH")"
+            if [ -n "$pr_author" ] && [ "$(lower "$pr_author")" = "$login_l" ]; then
+              pr_title="$(jq -r '.pull_request.title // empty' "$GITHUB_EVENT_PATH")"
+              if ! [[ "$pr_title" =~ $TITLE_PATTERN ]]; then
+                # Workflow-command escaping, so the title stays one line of text in the annotation.
+                shown="${pr_title//'%'/%25}"; shown="${shown//$'\r'/%0D}"; shown="${shown//$'\n'/%0A}"
+                echo "::error title=Pull request title::The pull request title '$shown' does not match $TITLE_PATTERN. Use a Conventional Commits header, for example 'feat(commit-policy): check pull request titles' or 'fix: stop retrying on 404'; edit the title (a rerun reads the old title)."
+                fail=1
+              fi
             fi
           fi
 

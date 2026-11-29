@@ -22,7 +22,7 @@ Issues labelled `good first issue` are small and scoped for people new to the pr
 1. Fork the repository and create a branch from the latest `main`, named `type/short-description` (for example `fix/login-timeout`).
 2. Make the change. If it changes behaviour, add a test that fails without it.
 3. Run the checks the repository's README or CI workflows (`.github/workflows/`) list.
-4. Write commit messages in [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) form (`fix: stop retrying on 404`).
+4. Write commit messages in [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) form (`fix: stop retrying on 404`). Give the pull request a title in the same form; with a squash merge it becomes the commit. We adjust it when needed, so a contributor is never blocked by it.
 5. Open a pull request and fill in its template.
 
 Small, obvious fixes (a typo, a broken link) need no issue first.
@@ -39,7 +39,7 @@ Open an issue with the **Feature request** form. Describe the problem first, the
 
 ## Code Review Process
 
-The maintainer aims to give a first response within 3 business days, best effort. That is a target, not a promise. The [AI policy](AI_POLICY.md) says how changes are checked and reviewed.
+We aim to give a first response to every pull request within 3 business days, best effort. That is a target, not a promise. How changes are checked and reviewed is in [AI_POLICY.md](AI_POLICY.md).
 
 ## Community
 
@@ -47,5 +47,5 @@ Questions go where [SUPPORT.md](SUPPORT.md) says. The people who maintain each r
 
 ## Conventions
 
-- **Commits**: Conventional Commits 1.0.0, subject in the imperative, a body that says why.
+- **Commits**: Conventional Commits 1.0.0, subject in the imperative, a body that says why. The pull request title takes the same form (see [Getting Started](#getting-started)).
 - **Issues**: each form sets the issue type (Bug, Feature, Docs, Data, Task). Labels only mark the area, the triage state and entry points such as `good first issue`.

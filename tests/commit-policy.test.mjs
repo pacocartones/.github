@@ -34,7 +34,7 @@ function inputDefault(name) {
 const SCRIPT = policyScript(WORKFLOW);
 const PACO = { name: 'Paco Cartones', email: '253313177+pacocartones@users.noreply.github.com' };
 
-function run({ name, email, message = 'change', branch, headRepo = 'pacocartones/repo', prAuthor = 'someone', pr = true, extraIdentities }) {
+function run({ name, email, message = 'change', branch, headRepo = 'pacocartones/repo', prAuthor = 'someone', pr = true, extraIdentities, title, titlePattern, noEventFile = false }) {
   const dir = mkdtempSync(join(tmpdir(), 'commit-policy-'));
   try {
     const git = (args, env = {}) => execFileSync('git', args, { cwd: dir, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
@@ -46,7 +46,7 @@ function run({ name, email, message = 'change', branch, headRepo = 'pacocartones
     });
     const head = git(['rev-parse', 'HEAD']);
     const event = join(dir, 'event.json');
-    writeFileSync(event, JSON.stringify({ pull_request: { head: { repo: { full_name: headRepo } }, user: { login: prAuthor } } }));
+    writeFileSync(event, JSON.stringify({ pull_request: { head: { repo: { full_name: headRepo } }, user: { login: prAuthor }, ...(title === undefined ? {} : { title }) } }));
     const script = join(dir, 'policy.sh');
     writeFileSync(script, SCRIPT);
     const res = spawnSync('bash', [script], {
@@ -63,7 +63,8 @@ function run({ name, email, message = 'change', branch, headRepo = 'pacocartones
         MAINTAINER_PATTERNS: inputDefault('maintainer-patterns'),
         EXTRA_IDENTITIES: extraIdentities ?? inputDefault('extra-identities'),
         GITHUB_HEAD_REF: branch ?? '',
-        GITHUB_EVENT_PATH: branch ? event : '',
+        TITLE_PATTERN: titlePattern ?? (title === undefined ? '' : inputDefault('title-pattern')),
+        GITHUB_EVENT_PATH: noEventFile ? '' : (branch || title !== undefined) ? event : '',
         GITHUB_REPOSITORY: 'pacocartones/repo',
       },
     });
@@ -251,4 +252,91 @@ test('an extra-identities line that is not a Name <email> pair fails', () => {
   const r = run({ ...PACO, extraIdentities: 'Bea Example <bea@example.com>\nbea@example.com' });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /Extra identities/);
+});
+
+// Rule 4: the title of a pull request the maintainer opened is a Conventional Commits header.
+const VALID_TITLES = ['feat: add a thing', 'fix(commit-policy): check titles', 'feat!: drop the old input', 'refactor(a.b_c/d-1)!: move it', 'chore: prepare 1.2.3'];
+const INVALID_TITLES = ['add a thing', 'feature: add a thing', 'Feat: add a thing', 'FIX: thing', 'fix:thing', 'fix: ', 'fix:', 'fix(Scope): thing', 'fix(): thing', 'v1.2.3'];
+
+test('the title pattern defaults to a Conventional Commits header with the branch types', () => {
+  assert.equal(inputDefault('title-pattern'), String.raw`^(feat|fix|docs|data|test|ci|chore|refactor)(\([a-z0-9._/-]+\))?!?: [^[:space:]].*$`);
+  assert.ok(inputDefault('branch-pattern').startsWith('^((feat|fix|docs|data|test|ci|chore|refactor)/'), 'the same types as the branch rule');
+});
+
+test('a maintainer pull request with a valid title passes, with and without scope and !', () => {
+  for (const title of VALID_TITLES) {
+    const r = run({ ...PACO, prAuthor: 'pacocartones', title });
+    assert.equal(r.code, 0, `${title}\n${r.out}`);
+  }
+});
+
+test('a maintainer pull request with an invalid title fails, names the title and gives an example', () => {
+  for (const title of INVALID_TITLES) {
+    const r = run({ ...PACO, prAuthor: 'pacocartones', title });
+    assert.equal(r.code, 1, `${title}\n${r.out}`);
+    assert.match(r.out, /::error title=Pull request title::/);
+    assert.ok(r.out.includes(`title '${title}' does not match`), r.out);
+    assert.match(r.out, /for example 'feat\(commit-policy\): /);
+  }
+});
+
+test('the maintainer login is compared case-insensitively', () => {
+  for (const prAuthor of ['PacoCartones', 'PACOCARTONES']) {
+    assert.equal(run({ ...PACO, prAuthor, title: 'add a thing' }).code, 1, prAuthor);
+    assert.equal(run({ ...PACO, prAuthor, title: 'fix: a thing' }).code, 0, prAuthor);
+  }
+});
+
+test('titles of pull requests by other authors, Dependabot and Apps are not checked', () => {
+  for (const prAuthor of ['someone', 'pacocartones2', 'dependabot[bot]', 'my-app[bot]']) {
+    for (const title of INVALID_TITLES) {
+      const r = run({ ...PACO, prAuthor, title });
+      assert.equal(r.code, 0, `${prAuthor}: ${title}\n${r.out}`);
+      assert.doesNotMatch(r.out, /Pull request title/);
+    }
+  }
+});
+
+test('a title with quotes, backticks, $() and a newline is only text', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'commit-policy-title-'));
+  try {
+    const marker = join(dir, 'ran');
+    const tail = `"q" 'q' \`touch ${marker}\` $(touch ${marker}) %0A\nsecond line ::warning::x`;
+    const ok = run({ ...PACO, prAuthor: 'pacocartones', title: `fix: ${tail}` });
+    assert.equal(ok.code, 0, ok.out);
+    const bad = run({ ...PACO, prAuthor: 'pacocartones', title: `oops ${tail}` });
+    assert.equal(bad.code, 1, bad.out);
+    assert.throws(() => readFileSync(marker), 'nothing in the title ran');
+    const line = bad.out.split('\n').find((l) => l.startsWith('::error title=Pull request title::'));
+    assert.ok(line.includes(`'oops "q" 'q' \`touch ${marker}\` $(touch ${marker}) %250A%0Asecond line ::warning::x'`), bad.out);
+    assert.ok(!bad.out.split('\n').some((l) => l.startsWith('second line') || l.startsWith('::warning')), 'the newline does not start a new line');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an empty title-pattern turns the title check off', () => {
+  assert.equal(run({ ...PACO, prAuthor: 'pacocartones', title: 'v1.2.3' }).code, 1, 'the default checks it');
+  const r = run({ ...PACO, prAuthor: 'pacocartones', title: 'v1.2.3', titlePattern: '' });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('title-pattern overrides the default rule', () => {
+  const titlePattern = '^\\[[A-Z]+-[0-9]+\\] .+$';
+  assert.equal(run({ ...PACO, prAuthor: 'pacocartones', title: '[ABC-12] Add a thing', titlePattern }).code, 0);
+  const r = run({ ...PACO, prAuthor: 'pacocartones', title: 'feat: add a thing', titlePattern });
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.includes(`does not match ${titlePattern}.`), r.out);
+});
+
+test('with no event file the title is not checked', () => {
+  const r = run({ ...PACO, prAuthor: 'pacocartones', title: 'v1.2.3', noEventFile: true });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /commit policy: ok/);
+});
+
+test('outside a pull request the title is not checked', () => {
+  const r = run({ ...PACO, prAuthor: 'pacocartones', title: 'v1.2.3', pr: false });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /Not a pull request event/);
 });

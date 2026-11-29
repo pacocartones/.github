@@ -77,8 +77,9 @@ jobs:
 1. A commit whose author or committer looks like the maintainer must use exactly the maintainer name and email, or exactly one of the `extra-identities` pairs. It looks like the maintainer when a name or email is the maintainer name or login, the maintainer email or the login's noreply address, a name or email of an `extra-identities` pair, or when it matches `maintainer-patterns`. By default that pattern catches the tool and agent identities `maintainer`, `agent:*` and `@hq.local` addresses, which must never author maintainer commits.
 2. Such a commit carries no AI co-author trailer (`Co-authored-by: Claude …`, `Copilot`, `Codex`, …) and no "Generated with/by …" footer. Other contributors keep their own identities and attribution choices.
 3. A pull request from a branch of the repository itself uses a branch name matching `branch-pattern`. The default is the standards v2 rule: `<type>/<short-slug>` in lowercase `a-z`, `0-9` and hyphens, with dots only in a `vX.Y.Z` segment (`docs/pin-action-v1.8.0`), or `release/vX.Y.Z` for the pull request that prepares that release. The same default also accepts the shared tool branches, which exist only where a tool uses them: `bot/*` (our Apps), `codex-security/arp_<hex32>`, `changeset-release/main` and `gh-pages`. Any other tool prefix, `claude/*` included, is rejected: create the branch with its standard name before the first commit. Branches in forks are not checked; `dependabot/*` branches are exempt when Dependabot opened them.
+4. A pull request opened by `maintainer-login` (compared case-insensitively) has a title matching `title-pattern`. The default is a Conventional Commits header: a type of the default `branch-pattern` (`feat`, `fix`, `docs`, `data`, `test`, `ci`, `chore`, `refactor`), an optional `(scope)` in `a-z`, `0-9`, `.`, `_`, `/` and `-`, an optional `!`, then `: ` and a subject, for example `feat(commit-policy): check pull request titles`. With a squash merge the title becomes the commit. Pull requests by anyone else (outside contributors, Dependabot, Apps) are not checked. The title is read from the event file with `jq`, never pasted into the script. A title is edited without a new commit, so the caller runs on `edited` as well (see the example below); a rerun reads the old event, so a corrected title needs the run that the edit starts.
 
-Outside a pull request it does nothing and passes.
+Outside a pull request, or with no event file, it does nothing and passes.
 
 | Input | Default | Description |
 |---|---|---|
@@ -88,6 +89,7 @@ Outside a pull request it does nothing and passes.
 | `branch-pattern` | `^((feat\|fix\|docs\|data\|test\|ci\|chore\|refactor)/((([a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)\|[a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)\|release/v[0-9]+\.[0-9]+\.[0-9]+\|bot/[a-z0-9][a-z0-9/-]*\|codex-security/arp_[0-9a-f]{32}\|changeset-release/main\|gh-pages)$` | Extended regex for branch names (standards v2 and the shared tool branches, see rule 3). |
 | `maintainer-patterns` | `^(maintainer\|agent:.*)$\|@hq\.local$` | Extended regex, matched case-insensitively against each author and committer name and email; a match also makes it a maintainer commit (rule 1). It catches tool or agent identities that must never author maintainer commits. Empty matches nothing. |
 | `extra-identities` | empty | Newline-separated `Name <email>` pairs that are also valid maintainer identities, for example a second maintainer (one line per address). Their names and emails also make it a maintainer commit. |
+| `title-pattern` | `^(feat\|fix\|docs\|data\|test\|ci\|chore\|refactor)(\([a-z0-9._/-]+\))?!?: [^[:space:]].*$` | Extended regex that the title of a pull request opened by `maintainer-login` must match, as one string (rule 4). Empty turns the title check off. |
 | `runner` | `'"ubuntu-latest"'` | See [Runner input](#runner-input). |
 
 Permissions: `contents: read`.
@@ -97,6 +99,7 @@ Permissions: `contents: read`.
 name: Commit policy
 on:
   pull_request:
+    types: [opened, edited, synchronize, reopened] # edited: a corrected title is checked again
 permissions: {}
 jobs:
   commits:
@@ -282,7 +285,7 @@ This repository has no releases, tags or CHANGELOG: callers pin its reusable wor
 
 ## Developing this repository
 
-[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow, the tests through the local `verify.yml`, the local `commit-policy.yml`, and CodeQL (`javascript-typescript`) through the local `codeql.yml`. [`ai-footer-caller.yml`](.github/workflows/ai-footer-caller.yml) runs the local `ai-footer-strip.yml` on this repository's issues, pull request descriptions, comments and reviews. [`scorecard.yml`](.github/workflows/scorecard.yml) runs OpenSSF Scorecard on pushes to `main`, weekly and on branch-protection changes. [`.github/actionlint.yaml`](.github/actionlint.yaml) lets actionlint accept the top-level `cache-mode` key in that file only, until actionlint knows it.
+[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow, the tests through the local `verify.yml`, and CodeQL (`javascript-typescript`) through the local `codeql.yml`. [`commit-policy-caller.yml`](.github/workflows/commit-policy-caller.yml) runs the local `commit-policy.yml` on every pull request, and again when its title is edited, without the other jobs; its check is still `Commit policy / Commit policy`. [`ai-footer-caller.yml`](.github/workflows/ai-footer-caller.yml) runs the local `ai-footer-strip.yml` on this repository's issues, pull request descriptions, comments and reviews. [`scorecard.yml`](.github/workflows/scorecard.yml) runs OpenSSF Scorecard on pushes to `main`, weekly and on branch-protection changes. [`.github/actionlint.yaml`](.github/actionlint.yaml) lets actionlint accept the top-level `cache-mode` key in that file only, until actionlint knows it.
 
 ```bash
 npm test
