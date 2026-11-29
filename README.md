@@ -135,16 +135,21 @@ For several languages, add `strategy: { matrix: { language: [javascript-typescri
 
 ### labels-sync
 
-[`.github/workflows/labels-sync.yml`](.github/workflows/labels-sync.yml): creates or updates the calling repository's labels from a TSV file. Run it by hand from a `workflow_dispatch` workflow.
+[`.github/workflows/labels-sync.yml`](.github/workflows/labels-sync.yml): creates or updates the calling repository's labels from the shared labels file and, if it exists, from the repository's own extra labels file. Run it by hand from a `workflow_dispatch` workflow.
 
 | Input | Default | Description |
 |---|---|---|
-| `labels-file` | `.github/labels.tsv` | The labels file. |
-| `prune` | `false` | Delete labels that are not in the file (they are also removed from issues and pull requests). |
+| `labels-file` | `.github/labels.tsv` | The shared labels file (the account's standard set). |
+| `extra-labels-file` | `.github/labels.extra.tsv` | The repository's own extra labels; skipped if the file does not exist. |
+| `prune` | `false` | Delete labels that are in neither file and that no issue or pull request carries. |
+
+The extra file holds the labels a repository declares on purpose on top of the shared set, such as `area:*` labels or the labels its merge queue creates. Its labels are created or updated like the shared ones and are never pruned. A name declared in both files, or twice in one file (compared case-insensitively), is an error: the run reports it and stops before changing any label.
+
+With `prune: true`, a label in neither file is deleted only when a search (`repo:<owner>/<repo> label:"<name>"`, open and closed issues and pull requests) finds no issue or pull request that carries it. If the search finds some, or fails, the label is kept and the run prints a warning naming it (and the count, when known); declare it in the extra file to keep it on purpose. Prune does not run when a line has an invalid colour.
 
 Permissions: `contents: read`, `issues: write`.
 
-File format: one label per line, tab-separated `name`, `color` (six hex digits, no `#`) and `description` (may be empty). Blank lines and lines starting with `#` are ignored.
+File format (both files): one label per line, tab-separated `name`, `color` (six hex digits, no `#`) and `description` (may be empty). Blank lines and lines starting with `#` are ignored.
 
 ```tsv
 # name	color	description (labels v2: see .github/labels.tsv)
