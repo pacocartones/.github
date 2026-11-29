@@ -1,19 +1,28 @@
 name: Labels sync
 
 # Reusable: create or update the caller repository's labels from a TSV file
-# (default .github/labels.tsv). One label per line: name<TAB>color<TAB>description.
-# The color is six hex digits without '#'; the description may be empty. Blank lines
-# and lines starting with '#' are ignored. Labels missing from the file are kept
-# unless `prune` is true. Call it from a workflow_dispatch workflow.
+# (default .github/labels.tsv, the shared set) and, if it exists, from the
+# repository's own extra file (default .github/labels.extra.tsv: labels it declares on
+# purpose, such as area:* labels or the ones its merge queue creates). One label per
+# line: name<TAB>color<TAB>description. The color is six hex digits without '#'; the
+# description may be empty. Blank lines and lines starting with '#' are ignored. A name
+# declared twice, in one file or across both (compared case-insensitively), is an error
+# and nothing is changed. Labels in neither file are kept unless `prune` is true; even
+# then, a label still on an issue or pull request is kept with a warning. Call it from
+# a workflow_dispatch workflow.
 on:
   workflow_call:
     inputs:
       labels-file:
-        description: TSV file with the labels, relative to the repository root.
+        description: TSV file with the shared labels, relative to the repository root.
         type: string
         default: .github/labels.tsv
+      extra-labels-file:
+        description: TSV file with the repository's own extra labels; skipped if it does not exist.
+        type: string
+        default: .github/labels.extra.tsv
       prune:
-        description: Delete labels that are not in the file.
+        description: Delete labels that are in neither file and on no issue or pull request.
         type: boolean
         default: false
 
@@ -32,33 +41,69 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Sync labels from the file
+      - name: Sync labels from the files
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           LABELS_FILE: ${{ inputs.labels-file }}
+          EXTRA_LABELS_FILE: ${{ inputs.extra-labels-file }}
           PRUNE: ${{ inputs.prune }}
         run: |
           set -euo pipefail
           [ -f "$LABELS_FILE" ] || { echo "::error title=Labels file::$LABELS_FILE not found"; exit 1; }
-          wanted="$(mktemp)"
+          files=("$LABELS_FILE")
+          if [ -n "$EXTRA_LABELS_FILE" ] && [ -f "$EXTRA_LABELS_FILE" ]; then
+            files+=("$EXTRA_LABELS_FILE")
+          else
+            echo "No extra labels file ${EXTRA_LABELS_FILE:-(none)}; reading $LABELS_FILE only."
+          fi
+          # Pass 1: read and check every line of both files; nothing is changed yet.
+          rows="$(mktemp)"
+          declare -A seen=()
           fail=0
-          while IFS=$'\t' read -r name color description || [ -n "$name" ]; do
-            name="${name%$'\r'}"; color="${color%$'\r'}"; description="${description%$'\r'}"
-            case "$name" in ''|'#'*) continue ;; esac
-            if ! printf '%s' "$color" | grep -Eq '^[0-9a-fA-F]{6}$'; then
-              echo "::error title=Label color::'$name' has color '$color'; use six hex digits without '#'."
-              fail=1
-              continue
-            fi
-            printf '%s\n' "$name" >> "$wanted"
-            gh label create "$name" --color "$color" --description "$description" --force
-          done < "$LABELS_FILE"
-          if [ "$PRUNE" = true ] && [ "$fail" -eq 0 ]; then
-            gh label list --limit 1000 --json name --jq '.[].name' | while IFS= read -r existing; do
-              if ! grep -Fxq -- "$existing" "$wanted"; then
-                gh label delete "$existing" --yes
+          dup=0
+          for file in "${files[@]}"; do
+            while IFS=$'\t' read -r name color description || [ -n "$name" ]; do
+              name="${name%$'\r'}"; color="${color%$'\r'}"; description="${description%$'\r'}"
+              case "$name" in ''|'#'*) continue ;; esac
+              key="${name,,}"
+              if [ -n "${seen["$key"]+x}" ]; then
+                echo "::error title=Duplicate label::'$name' in $file is already declared in ${seen["$key"]} (names compare case-insensitively); declare it once."
+                dup=1
+                continue
               fi
-            done
+              seen["$key"]="$file"
+              if ! printf '%s' "$color" | grep -Eq '^[0-9a-fA-F]{6}$'; then
+                echo "::error title=Label color::'$name' in $file has color '$color'; use six hex digits without '#'."
+                fail=1
+                continue
+              fi
+              printf '%s\t%s\t%s\n' "$name" "$color" "$description" >> "$rows"
+            done < "$file"
+          done
+          [ "$dup" -eq 0 ] || exit 1
+          # Pass 2: create or update the labels of both files.
+          while IFS=$'\t' read -r name color description; do
+            gh label create "$name" --color "$color" --description "$description" --force < /dev/null
+          done < "$rows"
+          # Prune: a label in neither file is deleted only when no issue or pull request
+          # carries it; if the search fails, it is kept.
+          if [ "$PRUNE" = true ] && [ "$fail" -eq 0 ]; then
+            existing="$(mktemp)"
+            gh label list --limit 1000 --json name --jq '.[].name' > "$existing"
+            while IFS= read -r label; do
+              [ -n "$label" ] || continue
+              [ -z "${seen["${label,,}"]+x}" ] || continue
+              if count="$(gh api -X GET search/issues -f q="repo:$GH_REPO label:\"$label\"" --jq .total_count < /dev/null)" \
+                && printf '%s' "$count" | grep -Eq '^[0-9]+$'; then
+                if [ "$count" -eq 0 ]; then
+                  gh label delete "$label" --yes < /dev/null
+                else
+                  echo "::warning title=Label kept::'$label' is in neither labels file but $count issues or pull requests carry it; kept. Remove it from them, or declare it in $EXTRA_LABELS_FILE."
+                fi
+              else
+                echo "::warning title=Label kept::'$label' is in neither labels file and the search for its use failed (count unknown); kept."
+              fi
+            done < "$existing"
           fi
           exit "$fail"
