@@ -1,10 +1,10 @@
 # Third-party notices
 
-The community files in this repository are the adopted texts of the maintainer's internal standard (standards v2), which took them from the sources below.
+The community files in this repository are the adopted texts of the account's shared standard (maintained privately), which took them from the sources below.
 
 ## Adopted files
 
-These files are copied unchanged from the maintainer's internal standard (standards v2). Each one names its source in its first lines. Read on 2026-11-27 at the commit given; modified only where the standard's decisions require.
+These files are copied unchanged from the account's shared standard (maintained privately). Each one names its source in its first lines. Read on 2026-11-27 at the commit given; modified only where the standard's decisions require.
 
 | File | Source and revision | Licence | Change |
 |---|---|---|---|

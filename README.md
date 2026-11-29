@@ -10,7 +10,7 @@ Default community health files and reusable GitHub Actions workflows for [@pacoc
 
 ## Community health files
 
-GitHub uses these files in every repository owned by @pacocartones, private ones included, that has no file of the same kind of its own (in its root, `.github/` or `docs/`); this repository itself must stay public. A repository's own file always wins ([GitHub Docs](https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file)). They are the adopted files of the maintainer's internal standard (standards v2); sources and licences are in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+GitHub uses these files in every repository owned by @pacocartones, private ones included, that has no file of the same kind of its own (in its root, `.github/` or `docs/`); this repository itself must stay public. A repository's own file always wins ([GitHub Docs](https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file)). They are the adopted files of the account's shared standard (maintained privately); sources and licences are in [`THIRD_PARTY.md`](THIRD_PARTY.md).
 
 | File | Purpose |
 |---|---|
