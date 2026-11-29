@@ -150,7 +150,7 @@ For several languages, add `strategy: { matrix: { language: [javascript-typescri
 
 The extra file holds the labels a repository declares on purpose on top of the shared set, such as `area:*` labels or the labels its merge queue creates. Its labels are created or updated like the shared ones and are never pruned. A name declared in both files, or twice in one file (compared case-insensitively), is an error: the run reports it and stops before changing any label.
 
-With `prune: true`, a label in neither file is deleted only when a search (`repo:<owner>/<repo> label:"<name>"`, open and closed issues and pull requests) finds no issue or pull request that carries it. If the search finds some, or fails, the label is kept and the run prints a warning naming it (and the count, when known); declare it in the extra file to keep it on purpose. Prune does not run when a line has an invalid colour.
+With `prune: true`, a label in neither file is deleted only when listing the open and closed issues and pull requests that carry it (`gh issue list --label "<name>" --state all --limit 1` and the same with `gh pr list`) succeeds and finds none. Listing reads current data, unlike the search API, whose index can lag behind a label just applied. If either list finds one, the label is kept and the run prints a warning naming it and whether an issue or a pull request carries it; if either list fails, it is kept with a warning too. Declare it in the extra file to keep it on purpose. Prune reads at most 1000 labels: if `gh label list` returns 1000, the run prints a warning that pruning may be incomplete and skips prune. Prune does not run when a line has an invalid colour.
 
 Permissions: `contents: read`, `issues: write`.
 
@@ -272,7 +272,8 @@ Copy the SHA it prints into `uses: pacocartones/.github/.github/workflows/<file>
 3. every `actions/checkout` sets `persist-credentials: false`;
 4. no `pull_request_target` or `workflow_run` triggers;
 5. text an outsider controls (titles, bodies, branch names) never appears in a `run:` script;
-6. the reusable workflows are `workflow_call` only and read no secrets.
+6. the reusable workflows are `workflow_call` only and read no secrets;
+7. every `runs-on` that uses `inputs.runner` is exactly the guarded expression of [Runner input](#runner-input), so public repositories and `pull_request_target` runs always get `ubuntu-latest`.
 
 ## Releases
 

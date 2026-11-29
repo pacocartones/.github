@@ -7,7 +7,9 @@
 //   4. no workflow uses `pull_request_target` or `workflow_run`;
 //   5. text an outsider controls (pull request or issue title and body, comment body, branch name)
 //      never appears inside a `run:` script; it goes through `env:`;
-//   6. the reusable workflows (all but ci.yml) are `workflow_call` only and require no secrets.
+//   6. the reusable workflows (all but ci.yml) are `workflow_call` only and require no secrets;
+//   7. every runs-on that mentions inputs.runner is exactly the guarded expression of
+//      runner-input.test.mjs, so a public repository or a pull_request_target run always gets ubuntu-latest.
 // Plain line parsing, no YAML dependency: the workflows here are written in one consistent block style.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,6 +21,12 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = join(ROOT, '.github/workflows');
 const WORKFLOWS = readdirSync(DIR).filter((n) => /\.ya?ml$/.test(n)).sort()
   .map((name) => ({ name, lines: readFileSync(join(DIR, name), 'utf8').replace(/\r\n/g, '\n').split('\n') }));
+// The guarded runs-on expression, written once in runner-input.test.mjs (as `const RUNS_ON = "..."`).
+const RUNS_ON = (() => {
+  const m = readFileSync(join(ROOT, 'tests/runner-input.test.mjs'), 'utf8').match(/^const RUNS_ON = "([^"\n]+)";$/m);
+  assert.ok(m, 'tests/runner-input.test.mjs defines const RUNS_ON = "...";');
+  return m[1];
+})();
 const REUSABLE = ['ai-footer-strip.yml', 'codeql.yml', 'commit-policy.yml', 'labels-sync.yml', 'not-blocked.yml', 'verify.yml'];
 
 const indent = (line) => line.match(/^ */)[0].length;
@@ -146,6 +154,22 @@ test('the reusable workflows are workflow_call only and require no secrets', () 
     assert.doesNotMatch(text, /\$\{\{\s*secrets\./, `${name}: reads no secret (use github.token where a token is needed)`);
     assert.doesNotMatch(text, /^ {4}secrets:/m, `${name}: declares no secrets under workflow_call`);
   }
+});
+
+test('every runs-on that uses the runner input is the guarded expression', () => {
+  assert.match(RUNS_ON, /^\$\{\{ github\.event\.repository\.private && github\.event_name != 'pull_request_target' && fromJSON\(inputs\.runner\) \|\| 'ubuntu-latest' \}\}$/);
+  const bad = [];
+  let seen = 0;
+  for (const { name, lines } of WORKFLOWS) {
+    lines.forEach((line, i) => {
+      const m = code(line).match(/^\s*runs-on:\s*(.*?)\s*$/);
+      if (!m || !/\binputs\.runner\b/.test(m[1])) return;
+      seen++;
+      if (m[1] !== RUNS_ON) bad.push(`${name}:${i + 1} ${line.trim()}`);
+    });
+  }
+  assert.ok(seen >= 4, `found ${seen} runs-on lines using inputs.runner`);
+  assert.deepEqual(bad, [], `write runs-on as ${RUNS_ON}`);
 });
 
 // The parsers above are what the rules stand on; check them on small inputs so a parsing slip cannot pass every rule silently.

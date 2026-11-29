@@ -86,23 +86,38 @@ jobs:
           while IFS=$'\t' read -r name color description; do
             gh label create "$name" --color "$color" --description "$description" --force < /dev/null
           done < "$rows"
-          # Prune: a label in neither file is deleted only when no issue or pull request
-          # carries it; if the search fails, it is kept.
+          # Prune: a label in neither file is deleted only when listing the issues and the
+          # pull requests that carry it succeeds and finds none (a list is current; the search
+          # index can lag behind a label just applied). If either list fails, it is kept.
           if [ "$PRUNE" = true ] && [ "$fail" -eq 0 ]; then
             existing="$(mktemp)"
             gh label list --limit 1000 --json name --jq '.[].name' > "$existing"
+            total="$(grep -c . "$existing" || true)"
+            if [ "$total" -ge 1000 ]; then
+              echo "::warning title=Prune skipped::gh label list returned $total labels, its limit of 1000, so labels past them are not listed and pruning may be incomplete; prune skipped."
+              exit "$fail"
+            fi
             while IFS= read -r label; do
               [ -n "$label" ] || continue
               [ -z "${seen["${label,,}"]+x}" ] || continue
-              if count="$(gh api -X GET search/issues -f q="repo:$GH_REPO label:\"$label\"" --jq .total_count < /dev/null)" \
-                && printf '%s' "$count" | grep -Eq '^[0-9]+$'; then
-                if [ "$count" -eq 0 ]; then
-                  gh label delete "$label" --yes < /dev/null
-                else
-                  echo "::warning title=Label kept::'$label' is in neither labels file but $count issues or pull requests carry it; kept. Remove it from them, or declare it in $EXTRA_LABELS_FILE."
-                fi
+              issues="$(gh issue list --label "$label" --state all --limit 1 --json number --jq length < /dev/null)" || issues=""
+              prs="$(gh pr list --label "$label" --state all --limit 1 --json number --jq length < /dev/null)" || prs=""
+              [[ "$issues" =~ ^[0-9]+$ ]] || issues=""
+              [[ "$prs" =~ ^[0-9]+$ ]] || prs=""
+              where=""
+              if [ -n "$issues" ] && [ "$issues" -gt 0 ] && [ -n "$prs" ] && [ "$prs" -gt 0 ]; then
+                where="an issue and a pull request carry it"
+              elif [ -n "$issues" ] && [ "$issues" -gt 0 ]; then
+                where="an issue carries it"
+              elif [ -n "$prs" ] && [ "$prs" -gt 0 ]; then
+                where="a pull request carries it"
+              fi
+              if [ -n "$where" ]; then
+                echo "::warning title=Label kept::'$label' is in neither labels file but $where; kept. Remove it from them, or declare it in $EXTRA_LABELS_FILE."
+              elif [ -z "$issues" ] || [ -z "$prs" ]; then
+                echo "::warning title=Label kept::'$label' is in neither labels file and the check for its use failed (use unknown); kept."
               else
-                echo "::warning title=Label kept::'$label' is in neither labels file and the search for its use failed (count unknown); kept."
+                gh label delete "$label" --yes < /dev/null
               fi
             done < "$existing"
           fi

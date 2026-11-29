@@ -1,6 +1,6 @@
 // The script inside .github/workflows/labels-sync.yml, run as written there with the
 // workflow's default inputs. A fake `gh` on PATH records every call instead of sending it,
-// lists the labels the repository "has" and answers the label search from a table.
+// lists the labels the repository "has" and answers `gh issue list` / `gh pr list --label` from a table.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -34,27 +34,28 @@ function inputDefault(name) {
 const SCRIPT = syncScript(WORKFLOW);
 
 // The fake gh appends one line per call (arguments joined by ' | ') to $FAKE_DIR/calls.
-// `gh label list` prints $FAKE_DIR/existing; `gh api ... search/issues` looks the label up in
-// $FAKE_DIR/counts (name<TAB>count, or name<TAB>fail to fail the call) and prints its count, 0 if absent.
+// `gh label list` prints $FAKE_DIR/existing. `gh issue list` and `gh pr list` look the --label value
+// up in $FAKE_DIR/use (name<TAB>issues<TAB>prs; each a count, or fail to fail that call) and print the
+// count, 0 if absent. `gh api` fails, so a search for a label's use would show up as a failed check.
 const FAKE_GH = [
   '#!/usr/bin/env bash',
   'set -u',
   '(IFS="|"; printf "%s\\n" "$*") | sed "s/|/ | /g" >> "$FAKE_DIR/calls"',
   'if [ "$1 $2" = "label list" ]; then cat "$FAKE_DIR/existing"; exit 0; fi',
-  'if [ "$1" = api ]; then',
-  '  case " $* " in *" -X GET "*) ;; *) echo "search must be a GET" >&2; exit 1 ;; esac',
-  '  q=""; while [ $# -gt 0 ]; do [ "$1" = -f ] && q="$2"; shift; done',
-  '  label="${q#*label:\\"}"; label="${label%\\"}"',
-  '  hit="$(awk -F"\\t" -v n="$label" \'$1 == n { print $2 }\' "$FAKE_DIR/counts")"',
-  '  [ "$hit" = fail ] && { echo "HTTP 403: rate limited" >&2; exit 1; }',
+  'if [ "$2" = list ] && { [ "$1" = issue ] || [ "$1" = pr ]; }; then',
+  '  col=2; [ "$1" = pr ] && col=3',
+  '  label=""; while [ $# -gt 0 ]; do [ "$1" = --label ] && label="$2"; shift; done',
+  '  hit="$(awk -F"\\t" -v n="$label" -v c="$col" \'$1 == n { print $c }\' "$FAKE_DIR/use")"',
+  '  [ "$hit" = fail ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }',
   '  echo "${hit:-0}"; exit 0',
   'fi',
+  'if [ "$1" = api ]; then echo "no gh api call expected" >&2; exit 1; fi',
   'exit 0',
   '',
 ].join('\n');
 
 /** Run the script in a throwaway repository. `files` maps paths to contents. */
-function run({ files = {}, existing = [], counts = {}, prune = false } = {}) {
+function run({ files = {}, existing = [], use = {}, prune = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'labels-sync-'));
   try {
     const bin = join(dir, 'bin');
@@ -66,7 +67,7 @@ function run({ files = {}, existing = [], counts = {}, prune = false } = {}) {
     for (const [path, text] of Object.entries(files)) writeFileSync(join(repo, path), text);
     writeFileSync(join(dir, 'calls'), '');
     writeFileSync(join(dir, 'existing'), existing.map((l) => `${l}\n`).join(''));
-    writeFileSync(join(dir, 'counts'), Object.entries(counts).map(([n, c]) => `${n}\t${c}\n`).join(''));
+    writeFileSync(join(dir, 'use'), Object.entries(use).map(([n, [issues, prs]]) => `${n}\t${issues}\t${prs}\n`).join(''));
     const script = join(dir, 'sync.sh');
     writeFileSync(script, SCRIPT);
     const res = spawnSync('bash', [script], {
@@ -94,6 +95,7 @@ const MAIN = '# name\tcolor\tdescription\nneeds info\tfbca04\tWaiting for more i
 const EXTRA = '# operational labels of this repository\narea:docs\t0e8a16\tDocumentation\nmerge-queue\tc5def5\t\n';
 const creates = (calls) => calls.filter((c) => c.startsWith('label | create'));
 const deletes = (calls) => calls.filter((c) => c.startsWith('label | delete'));
+const checks = (calls) => calls.filter((c) => / \| list \| --label /.test(c));
 
 test('the inputs default to the shared file, the extra file and no prune', () => {
   assert.equal(inputDefault('labels-file'), '.github/labels.tsv');
@@ -152,27 +154,67 @@ test('a bad colour in the extra file is reported like one in the main file, and 
   assert.match(r.out, /::error title=Label color::'area:ci' in \.github\/labels\.extra\.tsv has color '#123456'/);
   assert.equal(creates(r.calls).length, 2);
   assert.deepEqual(deletes(r.calls), []);
-  assert.ok(!r.calls.some((c) => c.startsWith('api')), 'no search when prune is skipped');
+  assert.deepEqual(checks(r.calls), [], 'no use check when prune is skipped');
+  assert.ok(!r.calls.some((c) => c.startsWith('label | list')), 'no label list when prune is skipped');
 });
 
-test('(e) prune deletes only unused labels outside both files', () => {
+test('(e) prune deletes only unused labels outside both files, checking issues and pull requests by listing them', () => {
   const r = run({
     files: { '.github/labels.tsv': MAIN, '.github/labels.extra.tsv': EXTRA },
-    existing: ['needs info', 'Agent-Assisted', 'area:docs', 'merge-queue', 'unused', 'used', 'unknown'],
-    counts: { used: 3, unknown: 'fail', 'area:docs': 9, 'merge-queue': 0 },
+    existing: ['needs info', 'Agent-Assisted', 'area:docs', 'merge-queue', 'unused', 'on-issue', 'on-pr', 'on-both', 'issues-fail', 'prs-fail'],
+    use: {
+      'on-issue': [1, 0], 'on-pr': [0, 1], 'on-both': [1, 1], 'issues-fail': ['fail', 0], 'prs-fail': [0, 'fail'],
+      'area:docs': [1, 1], 'merge-queue': [0, 0],
+    },
     prune: true,
   });
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(deletes(r.calls), ['label | delete | unused | --yes']);
-  assert.match(r.out, /::warning title=Label kept::'used' is in neither labels file but 3 issues or pull requests carry it; kept/);
-  assert.match(r.out, /::warning title=Label kept::'unknown' is in neither labels file and the search for its use failed/);
-  // Labels of either file are never searched for, so never deleted, used or not.
-  const searched = r.calls.filter((c) => c.startsWith('api')).map((c) => c.split(' | ').at(-3));
-  assert.deepEqual(searched, ['q=repo:pacocartones/repo label:"unused"', 'q=repo:pacocartones/repo label:"used"', 'q=repo:pacocartones/repo label:"unknown"']);
+  assert.match(r.out, /::warning title=Label kept::'on-issue' is in neither labels file but an issue carries it; kept/);
+  assert.match(r.out, /::warning title=Label kept::'on-pr' is in neither labels file but a pull request carries it; kept/);
+  assert.match(r.out, /::warning title=Label kept::'on-both' is in neither labels file but an issue and a pull request carry it; kept/);
+  assert.match(r.out, /::warning title=Label kept::'issues-fail' is in neither labels file and the check for its use failed/);
+  assert.match(r.out, /::warning title=Label kept::'prs-fail' is in neither labels file and the check for its use failed/);
+  assert.ok(!r.calls.some((c) => c.startsWith('api')), 'no search API call');
+  // Each label outside both files is checked with both lists; labels of either file never are.
+  const expected = ['unused', 'on-issue', 'on-pr', 'on-both', 'issues-fail', 'prs-fail'].flatMap((l) => [
+    `issue | list | --label | ${l} | --state | all | --limit | 1 | --json | number | --jq | length`,
+    `pr | list | --label | ${l} | --state | all | --limit | 1 | --json | number | --jq | length`,
+  ]);
+  assert.deepEqual(checks(r.calls), expected);
 });
 
-test('without prune, labels outside the files are neither searched for nor deleted', () => {
+test('prune deletes a label only when both lists succeed and are empty', () => {
+  const r = run({ files: { '.github/labels.tsv': MAIN }, existing: ['empty'], use: { empty: [0, 0] }, prune: true });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(deletes(r.calls), ['label | delete | empty | --yes']);
+  assert.doesNotMatch(r.out, /::warning/);
+});
+
+test('prune is skipped with a warning when gh label list returns its limit of 1000 labels', () => {
+  const existing = Array.from({ length: 1000 }, (_, i) => `stale-${i}`);
+  const r = run({ files: { '.github/labels.tsv': MAIN }, existing, prune: true });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /::warning title=Prune skipped::gh label list returned 1000 labels, its limit of 1000, .*pruning may be incomplete; prune skipped\./);
+  assert.deepEqual(deletes(r.calls), []);
+  assert.deepEqual(checks(r.calls), []);
+  assert.ok(r.calls.includes('label | list | --limit | 1000 | --json | name | --jq | .[].name'), r.calls.join('\n'));
+});
+
+test('prune still runs with 999 labels', () => {
+  // 997 of them are declared in the extra file, so only the two left over are checked.
+  const declared = Array.from({ length: 997 }, (_, i) => `kept-${i}`);
+  const extra = declared.map((n) => `${n}\tededed\t\n`).join('');
+  const r = run({ files: { '.github/labels.tsv': MAIN, '.github/labels.extra.tsv': extra }, existing: [...declared, 'stale', 'used'], use: { used: [0, 1] }, prune: true });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /Prune skipped/);
+  assert.deepEqual(deletes(r.calls), ['label | delete | stale | --yes']);
+  assert.equal(checks(r.calls).length, 4);
+});
+
+test('without prune, labels outside the files are neither checked nor deleted', () => {
   const r = run({ files: { '.github/labels.tsv': MAIN }, existing: ['unused'] });
   assert.equal(r.code, 0, r.out);
   assert.ok(!r.calls.some((c) => c.startsWith('api') || c.startsWith('label | list') || c.startsWith('label | delete')), r.calls.join('\n'));
+  assert.deepEqual(checks(r.calls), []);
 });
