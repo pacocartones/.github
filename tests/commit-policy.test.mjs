@@ -77,7 +77,32 @@ test('the inputs default to the maintainer identity and the branch naming rule',
   assert.equal(inputDefault('maintainer-login'), 'pacocartones');
   const version = String.raw`v[0-9]+\.[0-9]+\.[0-9]+`;
   assert.equal(inputDefault('branch-pattern'),
-    `^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]*|${version})-)+([a-z0-9]*|${version})|[a-z0-9]+|${version})|release/${version})$`);
+    `^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]*|${version})-)+([a-z0-9]*|${version})|[a-z0-9]+|${version})|release/${version}` +
+    `|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$`);
+});
+
+// One table of real branch names (public repositories of the account, last 30 days): every one the
+// standard accepts must pass, and every tool branch it does not list (claude/* here) must fail.
+test('the branch pattern agrees with the real branch names in tests/fixtures/branch-names.txt', () => {
+  const rows = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures/branch-names.txt'), 'utf8')
+    .split('\n').filter((l) => l && !l.startsWith('#')).map((l) => l.split(' '));
+  assert.ok(rows.length > 100, 'the table holds the real names');
+  const res = spawnSync('bash', ['-c', 'while read -r want name; do printf "%s" "$name" | grep -Eq -- "$P" && got=accept || got=reject; [ "$got" = "$want" ] || echo "$want $name"; done'], {
+    input: rows.map((r) => r.join(' ')).join('\n') + '\n', encoding: 'utf8', env: { ...process.env, P: inputDefault('branch-pattern') },
+  });
+  assert.equal(res.stdout, '', `names the pattern gets wrong:\n${res.stdout}`);
+});
+
+test('the shared tool branches pass and other tool prefixes fail', () => {
+  for (const branch of ['bot/regenerate-data', 'codex-security/arp_0123456789abcdef0123456789abcdef', 'changeset-release/main', 'gh-pages']) {
+    const r = run({ ...PACO, branch });
+    assert.equal(r.code, 0, `${branch}\n${r.out}`);
+  }
+  for (const branch of ['claude/zen-albattani-22a5d9', 'codex/task', 'copilot/fix-1', 'codex-security/arp_123', 'changeset-release/next', 'renovate/lodash', 'bot/', 'bot/Upper']) {
+    const r = run({ ...PACO, branch });
+    assert.equal(r.code, 1, `${branch}\n${r.out}`);
+    assert.match(r.out, /Branch name/);
+  }
 });
 
 test('a clean maintainer commit passes', () => {
