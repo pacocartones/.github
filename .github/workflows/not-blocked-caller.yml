@@ -1,0 +1,13 @@
+name: Not blocked
+
+# This repository's own use of the reusable not-blocked check, by local path.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  not-blocked:
+    permissions: {}
+    uses: ./.github/workflows/not-blocked.yml
