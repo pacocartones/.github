@@ -19,7 +19,7 @@ GitHub uses these files in every repository owned by @pacocartones, private ones
 | [`SECURITY.md`](SECURITY.md) | Report vulnerabilities privately through GitHub private vulnerability reporting. |
 | [`SUPPORT.md`](SUPPORT.md) | Where to ask questions and report bugs. |
 | [`.github/ISSUE_TEMPLATE/`](.github/ISSUE_TEMPLATE/) | One form per issue type (Bug, Feature, Docs, Data, Task), each setting `type:` and no labels, plus `config.yml` with the support and security links. |
-| [`.github/pull_request_template.md`](.github/pull_request_template.md) | What changed, why, how it was tested. |
+| [`.github/pull_request_template.md`](.github/pull_request_template.md) | What changed and why, how it was tested, follow-ups noticed, and a checklist (checks run, changelog, factual sources, AI disclosure). |
 
 Notes:
 

@@ -1,31 +1,20 @@
-<!-- Adapted from stevemao/github-issue-templates, checklist/PULL_REQUEST_TEMPLATE.md (commit 82f4289), CC0 1.0. Modified: a summary, a follow-ups section and an AI-assistance section added. -->
+<!-- Thanks for contributing. Delete any section or checkbox that does not apply. -->
 
-### What and why
+## What changed and why
 
-Closes #
+<!-- Use `Closes #123` only if this fully resolves the issue; `Related to #123` for partial work. -->
 
-### All Submissions:
+## How I tested it
 
-* [ ] Have you followed the guidelines in our Contributing document?
-* [ ] Have you checked to ensure there aren't other open [Pull Requests](../../../pulls) for the same update/change?
+<!-- The exact commands you ran and their results, plus any manual checks. Sources (link and UTC day read) for factual changes. If a check could not run, give the error. -->
 
-<!-- You can erase any parts of this template not applicable to your Pull Request. -->
+## Follow-ups noticed
 
-### New Feature Submissions:
+<!-- Optional; delete it if there is nothing. Things you noticed outside this PR's scope and did not fix here (a bug, a stale doc, a missing test, a risk): one bullet each with what it is, where (file:line or URL) and the smallest follow-up you propose. Report security problems privately as SECURITY.md says, not here. -->
 
-1. [ ] Does your submission pass tests?
-2. [ ] Have you lint your code locally prior to submission?
+## Checklist
 
-### Changes to Core Features:
-
-* [ ] Have you added an explanation of what your changes do and why you'd like us to include them?
-* [ ] Have you written new tests for your core changes, as applicable?
-* [ ] Have you successfully ran tests with your changes locally?
-
-### Follow-ups noticed (optional):
-
-<!-- Delete this section if there is nothing. Things you noticed outside this PR's scope and did not fix here (a bug, a stale doc, a missing test, a risk): one bullet each with what it is, where (file:line or URL) and the smallest follow-up you propose. Report security problems privately as SECURITY.md says, not here. -->
-
-### AI assistance:
-
-* [ ] No AI tool helped with this change, or its commits carry `Assisted-by: <tool>/<model>` and I have reviewed every line.
+- [ ] I ran the checks that the repository's CONTRIBUTING or README and the issue ask for, and recorded the commands and results above.
+- [ ] **User-visible change:** I updated the changelog the way the repository's CONTRIBUTING or README says, if it keeps one.
+- [ ] **Factual change:** every fact comes from a primary source I opened myself, linked above with the day I read it.
+- [ ] (Optional) I used AI tools for part of this change, I have read and tested it myself, and I disclosed it with an `Assisted-by: <tool>/<model>` line in the commit message (see the [AI policy](https://github.com/pacocartones/.github/blob/main/AI_POLICY.md)).
