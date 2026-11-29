@@ -4,12 +4,12 @@
 
 ## How we work
 
-Most changes in this project are drafted by AI agent sessions. A named human maintainer (see MAINTAINERS.md) reviews every pull request, and only a human merges. Our own commits carry no AI trailer or footer.
+Quality comes first, however a change is drafted. Changes go through pull requests and are checked against written standards: automated checks, tests and a review that follows the project's protocols. We use AI agents across this work, under the direction of the maintainer ([MAINTAINERS.md](MAINTAINERS.md)), who sets the rules and the quality bar, decides scope, policy and releases, and answers for everything that is merged. We do not mark individual pull requests as AI-assisted, and our own commits carry no AI trailer or footer.
 
 ## Contributions from outside
 
 - AI assistance is allowed.
-- Say so: add `Assisted-by: <tool>/<model>` to the commit message, and tick the line in the pull request template.
+- Say so: add an `Assisted-by: <tool>/<model>` line to the commit message or to the pull request description.
 - You are the author. Understand every line, run the checks, and be ready to explain the change in review.
 - An AI tool never signs off (`Signed-off-by`) or appears as a co-author; only people do.
 - Issues labelled `good first issue` are kept for people learning the project; please do not solve them with an agent.

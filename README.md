@@ -245,7 +245,7 @@ The job runs on `${{ github.event.repository.private && github.event_name != 'pu
       runner: ${{ vars.CI_RUNNER || '"ubuntu-latest"' }}
 ```
 
-Without the variable, or without the input, it keeps `ubuntu-latest`.
+Without the variable, or without the input, it keeps `ubuntu-latest`. In a `schedule` event the repository visibility may be missing from the event payload, and then the job falls back to `ubuntu-latest`.
 
 - Public repositories ignore the input and always use GitHub-hosted runners. Never register a self-hosted runner on a public repository: a pull request from a fork could run code on it.
 - Register a self-hosted runner on each private repository that uses it, never for the whole account or an organization, so no other repository can send jobs to it.

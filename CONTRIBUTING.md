@@ -39,7 +39,7 @@ Open an issue with the **Feature request** form. Describe the problem first, the
 
 ## Code Review Process
 
-The maintainer reviews every pull request and aims to give a first response within 3 business days, best effort. That is a target, not a promise. Nothing merges without a human review, and only the maintainer merges.
+The maintainer aims to give a first response within 3 business days, best effort. That is a target, not a promise. The [AI policy](AI_POLICY.md) says how changes are checked and reviewed.
 
 ## Community
 
