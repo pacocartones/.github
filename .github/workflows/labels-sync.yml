@@ -8,8 +8,9 @@ name: Labels sync
 # description may be empty. Blank lines and lines starting with '#' are ignored. A name
 # declared twice, in one file or across both (compared case-insensitively), is an error
 # and nothing is changed. Labels in neither file are kept unless `prune` is true; even
-# then, a label still on an issue or pull request is kept with a warning. Call it from
-# a workflow_dispatch workflow.
+# then, a label still on an issue or pull request is kept with a warning. Prune reads at
+# most 1000 labels and is skipped, with a warning, when gh label list returns that many.
+# Call it from a workflow_dispatch workflow.
 on:
   workflow_call:
     inputs:
@@ -86,9 +87,12 @@ jobs:
           while IFS=$'\t' read -r name color description; do
             gh label create "$name" --color "$color" --description "$description" --force < /dev/null
           done < "$rows"
-          # Prune: a label in neither file is deleted only when listing the issues and the
-          # pull requests that carry it succeeds and finds none (a list is current; the search
-          # index can lag behind a label just applied). If either list fails, it is kept.
+          # Prune: a label in neither file is deleted only when one GraphQL query for it
+          # (repository.label: its name, issues.totalCount and pullRequests.totalCount, which
+          # count open and closed items) succeeds without errors, returns that label by the same
+          # name and gives 0 for both counts. The counts are read from the label itself, not
+          # through the search API (which gh issue list --label and gh pr list --label use),
+          # whose index can lag behind a label just applied. Any other answer keeps the label.
           if [ "$PRUNE" = true ] && [ "$fail" -eq 0 ]; then
             existing="$(mktemp)"
             gh label list --limit 1000 --json name --jq '.[].name' > "$existing"
@@ -97,11 +101,28 @@ jobs:
               echo "::warning title=Prune skipped::gh label list returned $total labels, its limit of 1000, so labels past them are not listed and pruning may be incomplete; prune skipped."
               exit "$fail"
             fi
+            owner="${GITHUB_REPOSITORY%%/*}"
+            repo_name="${GITHUB_REPOSITORY#*/}"
+            # shellcheck disable=SC2016 # GraphQL variables, not shell ones: the label goes in as -f label=.
+            query='query($owner:String!,$name:String!,$label:String!){repository(owner:$owner,name:$name){label(name:$label){name issues{totalCount} pullRequests{totalCount}}}}'
+            # Prints "<issues>,<prs>": each a non-negative integer, or empty when it is not one;
+            # nothing at all when the answer has errors or is not this label.
+            # shellcheck disable=SC2016 # jq variables, not shell ones.
+            counts_jq='(.data.repository.label // null) as $l
+              | if .errors != null or ($l | type) != "object" or $l.name != $label then empty
+                else [$l.issues.totalCount, $l.pullRequests.totalCount]
+                  | map(if type == "number" and . >= 0 and . == floor then tostring else "" end)
+                  | join(",")
+                end'
             while IFS= read -r label; do
               [ -n "$label" ] || continue
               [ -z "${seen["${label,,}"]+x}" ] || continue
-              issues="$(gh issue list --label "$label" --state all --limit 1 --json number --jq length < /dev/null)" || issues=""
-              prs="$(gh pr list --label "$label" --state all --limit 1 --json number --jq length < /dev/null)" || prs=""
+              counts=""
+              if answer="$(gh api graphql -f query="$query" -f owner="$owner" -f name="$repo_name" -f label="$label" < /dev/null)"; then
+                counts="$(printf '%s' "$answer" | jq -r --arg label "$label" "$counts_jq" 2> /dev/null)" || counts=""
+              fi
+              issues=""; prs=""
+              IFS=, read -r issues prs <<< "$counts" || true
               [[ "$issues" =~ ^[0-9]+$ ]] || issues=""
               [[ "$prs" =~ ^[0-9]+$ ]] || prs=""
               where=""

@@ -1,6 +1,6 @@
 // The script inside .github/workflows/labels-sync.yml, run as written there with the
 // workflow's default inputs. A fake `gh` on PATH records every call instead of sending it,
-// lists the labels the repository "has" and answers `gh issue list` / `gh pr list --label` from a table.
+// lists the labels the repository "has" and answers the `gh api graphql` query for a label's use from a table.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -34,22 +34,33 @@ function inputDefault(name) {
 const SCRIPT = syncScript(WORKFLOW);
 
 // The fake gh appends one line per call (arguments joined by ' | ') to $FAKE_DIR/calls.
-// `gh label list` prints $FAKE_DIR/existing. `gh issue list` and `gh pr list` look the --label value
-// up in $FAKE_DIR/use (name<TAB>issues<TAB>prs; each a count, or fail to fail that call) and print the
-// count, 0 if absent. `gh api` fails, so a search for a label's use would show up as a failed check.
+// `gh label list` prints $FAKE_DIR/existing. `gh api graphql` appends its argument count and the
+// value of its label variable to $FAKE_DIR/vars, looks that value up in $FAKE_DIR/use
+// (name<TAB>issues<TAB>prs<TAB>mode; each count a number, null, or fail to fail the call; 0 and 0
+// if the label is absent) and prints the answer as JSON. The mode shapes it: errors adds a GraphQL
+// "errors" array (still exiting 0, so the script must read the body), nolabel answers label: null,
+// othername answers another label's name. `gh issue list` and `gh pr list` fail: they go through
+// the search API, so a use check through them would show up as a failed check.
 const FAKE_GH = [
   '#!/usr/bin/env bash',
   'set -u',
   '(IFS="|"; printf "%s\\n" "$*") | sed "s/|/ | /g" >> "$FAKE_DIR/calls"',
   'if [ "$1 $2" = "label list" ]; then cat "$FAKE_DIR/existing"; exit 0; fi',
-  'if [ "$2" = list ] && { [ "$1" = issue ] || [ "$1" = pr ]; }; then',
-  '  col=2; [ "$1" = pr ] && col=3',
-  '  label=""; while [ $# -gt 0 ]; do [ "$1" = --label ] && label="$2"; shift; done',
-  '  hit="$(awk -F"\\t" -v n="$label" -v c="$col" \'$1 == n { print $c }\' "$FAKE_DIR/use")"',
-  '  [ "$hit" = fail ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }',
-  '  echo "${hit:-0}"; exit 0',
+  'if [ "$2" = list ] && { [ "$1" = issue ] || [ "$1" = pr ]; }; then echo "no list call expected" >&2; exit 1; fi',
+  'if [ "$1 $2" = "api graphql" ]; then',
+  '  argc=$#; label=""; for arg in "$@"; do case "$arg" in label=*) label="${arg#label=}" ;; esac; done',
+  '  printf "%s\\t%s\\n" "$argc" "$label" >> "$FAKE_DIR/vars"',
+  '  row="$(awk -F"\\t" -v n="$label" \'$1 == n { print $2 "\\t" $3 "\\t" $4; exit }\' "$FAKE_DIR/use")"',
+  '  IFS=$\'\\t\' read -r issues prs mode <<< "$row"',
+  '  issues="${issues:-0}"; prs="${prs:-0}"',
+  '  { [ "$issues" = fail ] || [ "$prs" = fail ]; } && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }',
+  '  name="$label"; [ "$mode" = othername ] && name="other-$label"',
+  '  jq -cn --arg name "$name" --argjson i "$issues" --argjson p "$prs" --arg mode "$mode" \'',
+  '    {data: {repository: {label: (if $mode == "nolabel" then null else {name: $name, issues: {totalCount: $i}, pullRequests: {totalCount: $p}} end)}}}',
+  '    + (if $mode == "errors" then {errors: [{type: "FORBIDDEN", message: "Resource not accessible by integration"}]} else {} end)\'',
+  '  exit 0',
   'fi',
-  'if [ "$1" = api ]; then echo "no gh api call expected" >&2; exit 1; fi',
+  'if [ "$1" = api ]; then echo "no other gh api call expected" >&2; exit 1; fi',
   'exit 0',
   '',
 ].join('\n');
@@ -66,8 +77,9 @@ function run({ files = {}, existing = [], use = {}, prune = false } = {}) {
     chmodSync(join(bin, 'gh'), 0o755);
     for (const [path, text] of Object.entries(files)) writeFileSync(join(repo, path), text);
     writeFileSync(join(dir, 'calls'), '');
+    writeFileSync(join(dir, 'vars'), '');
     writeFileSync(join(dir, 'existing'), existing.map((l) => `${l}\n`).join(''));
-    writeFileSync(join(dir, 'use'), Object.entries(use).map(([n, [issues, prs]]) => `${n}\t${issues}\t${prs}\n`).join(''));
+    writeFileSync(join(dir, 'use'), Object.entries(use).map(([n, [issues, prs, mode = '']]) => `${n}\t${issues}\t${prs}\t${mode}\n`).join(''));
     const script = join(dir, 'sync.sh');
     writeFileSync(script, SCRIPT);
     const res = spawnSync('bash', [script], {
@@ -79,13 +91,15 @@ function run({ files = {}, existing = [], use = {}, prune = false } = {}) {
         FAKE_DIR: dir,
         GH_TOKEN: 'unused',
         GH_REPO: 'pacocartones/repo',
+        GITHUB_REPOSITORY: 'pacocartones/repo',
         LABELS_FILE: inputDefault('labels-file'),
         EXTRA_LABELS_FILE: inputDefault('extra-labels-file'),
         PRUNE: String(prune),
       },
     });
     const calls = readFileSync(join(dir, 'calls'), 'utf8').split('\n').filter(Boolean);
-    return { code: res.status, out: res.stdout + res.stderr, calls };
+    const vars = readFileSync(join(dir, 'vars'), 'utf8').split('\n').filter(Boolean).map((l) => l.split('\t'));
+    return { code: res.status, out: res.stdout + res.stderr, calls, vars };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -95,7 +109,9 @@ const MAIN = '# name\tcolor\tdescription\nneeds info\tfbca04\tWaiting for more i
 const EXTRA = '# operational labels of this repository\narea:docs\t0e8a16\tDocumentation\nmerge-queue\tc5def5\t\n';
 const creates = (calls) => calls.filter((c) => c.startsWith('label | create'));
 const deletes = (calls) => calls.filter((c) => c.startsWith('label | delete'));
-const checks = (calls) => calls.filter((c) => / \| list \| --label /.test(c));
+const checks = (calls) => calls.filter((c) => c.startsWith('api | graphql') || / \| list \| --label /.test(c));
+const QUERY = 'query($owner:String!,$name:String!,$label:String!){repository(owner:$owner,name:$name){label(name:$label){name issues{totalCount} pullRequests{totalCount}}}}';
+const useCheck = (label) => `api | graphql | -f | query=${QUERY} | -f | owner=pacocartones | -f | name=repo | -f | label=${label}`;
 
 test('the inputs default to the shared file, the extra file and no prune', () => {
   assert.equal(inputDefault('labels-file'), '.github/labels.tsv');
@@ -158,7 +174,7 @@ test('a bad colour in the extra file is reported like one in the main file, and 
   assert.ok(!r.calls.some((c) => c.startsWith('label | list')), 'no label list when prune is skipped');
 });
 
-test('(e) prune deletes only unused labels outside both files, checking issues and pull requests by listing them', () => {
+test('(e) prune deletes only unused labels outside both files, checking issues and pull requests with one GraphQL query', () => {
   const r = run({
     files: { '.github/labels.tsv': MAIN, '.github/labels.extra.tsv': EXTRA },
     existing: ['needs info', 'Agent-Assisted', 'area:docs', 'merge-queue', 'unused', 'on-issue', 'on-pr', 'on-both', 'issues-fail', 'prs-fail'],
@@ -175,16 +191,13 @@ test('(e) prune deletes only unused labels outside both files, checking issues a
   assert.match(r.out, /::warning title=Label kept::'on-both' is in neither labels file but an issue and a pull request carry it; kept/);
   assert.match(r.out, /::warning title=Label kept::'issues-fail' is in neither labels file and the check for its use failed/);
   assert.match(r.out, /::warning title=Label kept::'prs-fail' is in neither labels file and the check for its use failed/);
-  assert.ok(!r.calls.some((c) => c.startsWith('api')), 'no search API call');
-  // Each label outside both files is checked with both lists; labels of either file never are.
-  const expected = ['unused', 'on-issue', 'on-pr', 'on-both', 'issues-fail', 'prs-fail'].flatMap((l) => [
-    `issue | list | --label | ${l} | --state | all | --limit | 1 | --json | number | --jq | length`,
-    `pr | list | --label | ${l} | --state | all | --limit | 1 | --json | number | --jq | length`,
-  ]);
+  assert.ok(!r.calls.some((c) => / \| list \| --label /.test(c)), 'no gh issue list / gh pr list (search API) call');
+  // Each label outside both files is checked with one GraphQL query; labels of either file never are.
+  const expected = ['unused', 'on-issue', 'on-pr', 'on-both', 'issues-fail', 'prs-fail'].map(useCheck);
   assert.deepEqual(checks(r.calls), expected);
 });
 
-test('prune deletes a label only when both lists succeed and are empty', () => {
+test('prune deletes a label only when the query succeeds and both counts are 0', () => {
   const r = run({ files: { '.github/labels.tsv': MAIN }, existing: ['empty'], use: { empty: [0, 0] }, prune: true });
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(deletes(r.calls), ['label | delete | empty | --yes']);
@@ -209,7 +222,7 @@ test('prune still runs with 999 labels', () => {
   assert.equal(r.code, 0, r.out);
   assert.doesNotMatch(r.out, /Prune skipped/);
   assert.deepEqual(deletes(r.calls), ['label | delete | stale | --yes']);
-  assert.equal(checks(r.calls).length, 4);
+  assert.equal(checks(r.calls).length, 2);
 });
 
 test('without prune, labels outside the files are neither checked nor deleted', () => {
@@ -217,4 +230,33 @@ test('without prune, labels outside the files are neither checked nor deleted', 
   assert.equal(r.code, 0, r.out);
   assert.ok(!r.calls.some((c) => c.startsWith('api') || c.startsWith('label | list') || c.startsWith('label | delete')), r.calls.join('\n'));
   assert.deepEqual(checks(r.calls), []);
+});
+
+const UNKNOWN = (l) => new RegExp(`::warning title=Label kept::'${l}' is in neither labels file and the check for its use failed \\(use unknown\\); kept\\.`);
+
+for (const [what, use] of [
+  ['the GraphQL call exits non-zero', [0, 'fail']],
+  ['the answer has "errors"', [0, 0, 'errors']],
+  ['the label is null', [0, 0, 'nolabel']],
+  ['the issues count is null', ['null', 0]],
+  ['the pull requests count is null', [0, 'null']],
+  ['the answer names another label', [0, 0, 'othername']],
+]) {
+  test(`prune keeps a label with a "use unknown" warning when ${what}`, () => {
+    const r = run({ files: { '.github/labels.tsv': MAIN }, existing: ['stale'], use: { stale: use }, prune: true });
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(deletes(r.calls), []);
+    assert.match(r.out, UNKNOWN('stale'));
+    assert.deepEqual(checks(r.calls), [useCheck('stale')]);
+  });
+}
+
+test('a label name with a double quote, a space and a dollar sign reaches the query as one variable, and is deleted when unused', () => {
+  const label = 'say "hi" $HOME';
+  const r = run({ files: { '.github/labels.tsv': MAIN }, existing: [label], prune: true });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.vars, [['10', label]], 'gh api graphql gets 10 arguments, the label as one -f value');
+  assert.deepEqual(checks(r.calls), [useCheck(label)], 'the query text itself never contains the label');
+  assert.deepEqual(deletes(r.calls), [`label | delete | ${label} | --yes`]);
+  assert.doesNotMatch(r.out, /::warning/);
 });
