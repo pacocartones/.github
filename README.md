@@ -3,7 +3,7 @@
 Default community health files and reusable GitHub Actions workflows for [@pacocartones](https://github.com/pacocartones)' repositories. One change here reaches every repository that uses them.
 
 - [Community health files](#community-health-files)
-- [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip)
+- [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip), [not-blocked](#not-blocked)
 - [Pinning by SHA](#pinning-by-sha)
 - [Security rules](#security-rules)
 - [Developing this repository](#developing-this-repository)
@@ -198,6 +198,25 @@ jobs:
       issues: write
       pull-requests: write
     uses: pacocartones/.github/.github/workflows/ai-footer-strip.yml@<sha> # main YYYY-MM-DD
+```
+
+### not-blocked
+
+[`.github/workflows/not-blocked.yml`](.github/workflows/not-blocked.yml): fails while a pull request carries the `blocked` label, so where it is a required check a blocked pull request cannot be merged, by hand or by a queue. The label means the pull request waits on something outside it, described in a «Blocked» section of its description; removing the label reruns the check. No inputs, no checkout, no permissions: it reads only the event's label names. Its check name in the caller is `<job id> / Not blocked`.
+
+Permissions: none.
+
+```yaml
+# .github/workflows/not-blocked.yml in the calling repository
+name: Not blocked
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+permissions: {}
+jobs:
+  not-blocked:
+    permissions: {}
+    uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # main YYYY-MM-DD
 ```
 
 ## Pinning by SHA

@@ -1,0 +1,28 @@
+name: Not blocked
+
+# Reusable, for pull_request events with the types opened, synchronize, reopened, labeled and
+# unlabeled. Fails while the pull request carries the `blocked` label, so a blocked pull request
+# cannot be merged where this check is required; removing the label reruns it. No checkout and
+# no token: it reads only the event's label names.
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Not blocked
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Fail while the pull request is labelled blocked
+        id: check
+        env:
+          BLOCKED: ${{ contains(github.event.pull_request.labels.*.name, 'blocked') }}
+        run: |
+          if [ "$BLOCKED" = true ]; then
+            echo "::error title=Blocked::This pull request has the blocked label: see its Blocked section, and remove the label once it is unblocked."
+            exit 1
+          fi
+          echo "not blocked"
