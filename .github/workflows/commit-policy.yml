@@ -32,7 +32,7 @@ on:
       branch-pattern:
         description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z), plus the shared exemptions for tool branches (bot/*, codex-security/arp_<hex32>, changeset-release/main, gh-pages).
         type: string
-        default: '^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]*|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]*|v[0-9]+\.[0-9]+\.[0-9]+)|[a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|release/v[0-9]+\.[0-9]+\.[0-9]+|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$'
+        default: '^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|[a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|release/v[0-9]+\.[0-9]+\.[0-9]+|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$'
 
 permissions: {}
 

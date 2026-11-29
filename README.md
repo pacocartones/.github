@@ -81,7 +81,7 @@ Outside a pull request it does nothing and passes.
 | `maintainer-name` | `Paco Cartones` | The maintainer's `git user.name`. |
 | `maintainer-email` | `253313177+pacocartones@users.noreply.github.com` | The maintainer's `git user.email`. |
 | `maintainer-login` | `pacocartones` | The maintainer's GitHub login. |
-| `branch-pattern` | `^((feat\|fix\|docs\|data\|test\|ci\|chore\|refactor)/((([a-z0-9]*\|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]*\|v[0-9]+\.[0-9]+\.[0-9]+)\|[a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)\|release/v[0-9]+\.[0-9]+\.[0-9]+\|bot/[a-z0-9][a-z0-9/-]*\|codex-security/arp_[0-9a-f]{32}\|changeset-release/main\|gh-pages)$` | Extended regex for branch names (standards v2 and the shared tool branches, see rule 3). |
+| `branch-pattern` | `^((feat\|fix\|docs\|data\|test\|ci\|chore\|refactor)/((([a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)\|[a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)\|release/v[0-9]+\.[0-9]+\.[0-9]+\|bot/[a-z0-9][a-z0-9/-]*\|codex-security/arp_[0-9a-f]{32}\|changeset-release/main\|gh-pages)$` | Extended regex for branch names (standards v2 and the shared tool branches, see rule 3). |
 
 Permissions: `contents: read`.
 

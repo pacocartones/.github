@@ -77,7 +77,7 @@ test('the inputs default to the maintainer identity and the branch naming rule',
   assert.equal(inputDefault('maintainer-login'), 'pacocartones');
   const version = String.raw`v[0-9]+\.[0-9]+\.[0-9]+`;
   assert.equal(inputDefault('branch-pattern'),
-    `^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]*|${version})-)+([a-z0-9]*|${version})|[a-z0-9]+|${version})|release/${version}` +
+    `^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|${version})-)+([a-z0-9]+|${version})|[a-z0-9]+|${version})|release/${version}` +
     `|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$`);
 });
 
@@ -91,6 +91,18 @@ test('the branch pattern agrees with the real branch names in tests/fixtures/bra
     input: rows.map((r) => r.join(' ')).join('\n') + '\n', encoding: 'utf8', env: { ...process.env, P: inputDefault('branch-pattern') },
   });
   assert.equal(res.stdout, '', `names the pattern gets wrong:\n${res.stdout}`);
+});
+
+test('a slug has no empty segment: no leading, trailing or doubled hyphen', () => {
+  for (const branch of ['fix/a-b', 'chore/release-v2.15.0', 'fix/v1.2.3-notes']) {
+    const r = run({ ...PACO, branch });
+    assert.equal(r.code, 0, `${branch}\n${r.out}`);
+  }
+  for (const branch of ['fix/-', 'fix/a--b', 'fix/-a', 'fix/a-', 'feat/']) {
+    const r = run({ ...PACO, branch });
+    assert.equal(r.code, 1, `${branch}\n${r.out}`);
+    assert.match(r.out, /Branch name/);
+  }
 });
 
 test('the shared tool branches pass and other tool prefixes fail', () => {
