@@ -1,17 +1,17 @@
 # Third-party notices
 
-The community files in this repository come from the shared standard (standards v2) of pacocartones/dasousa-contributors-strategy, which adopted them from the sources below. Copied from that repository unchanged: the community files at commit 6caf476, GOVERNANCE.md, MAINTAINERS.md and LICENSES/Apache-2.0.txt at commit 38ac8a1.
+The community files in this repository are the adopted texts of the account's shared standard (maintained privately), which took them from the sources below.
 
 ## Adopted files
 
-These files are copied unchanged from `templates/` in pacocartones/dasousa-contributors-strategy (standards v2). Each one names its source in its first lines. Read on 2026-11-27 at the commit given; modified only where the standard's decisions require.
+These files are copied unchanged from the account's shared standard (maintained privately). Each one names its source in its first lines. Read on 2026-11-27 at the commit given; modified only where the standard's decisions require.
 
 | File | Source and revision | Licence | Change |
 |---|---|---|---|
 | `CODE_OF_CONDUCT.md` | [Contributor Covenant 3.0](https://www.contributor-covenant.org/version/3/0/code_of_conduct/), `EthicalSource/contributor_covenant` `content/version/3/0/code_of_conduct.md` @ `8d00b91` | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | Site front matter dropped; the reporting placeholder replaced by the contact, and the enforcement placeholder note removed. Its Attribution section is kept as is. |
 | `SECURITY.md` | [ossf/oss-vulnerability-guide](https://github.com/ossf/oss-vulnerability-guide) `templates/security_policies/github_security_policy.md` @ `40ecfe2` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | E-mail replaced by GitHub private vulnerability reporting; supported-versions section and a line for private repositories added. |
 | `CONTRIBUTING.md` | [nayafia/contributing-template](https://github.com/nayafia/contributing-template) `CONTRIBUTING-template.md` @ `ab3044b`; checklist from [Open Source Guides](https://opensource.guide/starting-a-project/) | CC0 1.0; CC BY 4.0 | Headings kept; prompts and the other projects' quoted examples replaced by our text. |
-| `.github/pull_request_template.md` | [stevemao/github-issue-templates](https://github.com/stevemao/github-issue-templates) `checklist/PULL_REQUEST_TEMPLATE.md` @ `82f4289` | CC0 1.0 | «What and why» and «AI assistance» sections added. |
+| `.github/pull_request_template.md` | [stevemao/github-issue-templates](https://github.com/stevemao/github-issue-templates) `checklist/PULL_REQUEST_TEMPLATE.md` @ `82f4289` | CC0 1.0 | «What and why», optional «Follow-ups noticed» and «AI assistance» sections added. |
 | `.github/ISSUE_TEMPLATE/bug.yml`, `.github/ISSUE_TEMPLATE/feature.yml`, `.github/ISSUE_TEMPLATE/docs.yml`, `.github/ISSUE_TEMPLATE/data.yml` | GitHub Docs issue-form examples, `github/docs` @ `df6faa2`; [vitejs/vite](https://github.com/vitejs/vite/tree/main/.github/ISSUE_TEMPLATE) `bug_report.yml`, `feature_request.yml`, `docs.yml` @ `7d0c054` | CC BY 4.0; MIT (notice below) | `type:` set to the account type, no labels, Vite-specific fields and links removed; `data.yml` reuses the docs form's structure. |
 | `.github/ISSUE_TEMPLATE/task.yml`, `.github/ISSUE_TEMPLATE/config.yml` | GitHub Docs issue-form and `config.yml` examples, `github/docs` @ `df6faa2` | CC BY 4.0 | Minimal Task form; our contact links. |
 | `GOVERNANCE.md`, `MAINTAINERS.md` | [cncf/project-template](https://github.com/cncf/project-template) `GOVERNANCE-maintainer.md`, `MAINTAINERS.md` @ `e66ba44` | Apache-2.0 (`LICENSES/Apache-2.0.txt`) | Trimmed for one maintainer: council, voting, meetings, CNCF resources and affiliations removed; scope column added. |
