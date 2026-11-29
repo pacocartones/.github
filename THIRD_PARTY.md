@@ -1,10 +1,10 @@
 # Third-party notices
 
-The community files in this repository come from the shared standard (standards v2) of pacocartones/dasousa-contributors-strategy, which adopted them from the sources below. Copied from that repository unchanged: the community files at commit 6caf476, GOVERNANCE.md, MAINTAINERS.md and LICENSES/Apache-2.0.txt at commit 38ac8a1.
+The community files in this repository are the adopted texts of the maintainer's internal standard (standards v2), which took them from the sources below.
 
 ## Adopted files
 
-These files are copied unchanged from `templates/` in pacocartones/dasousa-contributors-strategy (standards v2). Each one names its source in its first lines. Read on 2026-11-27 at the commit given; modified only where the standard's decisions require.
+These files are copied unchanged from the maintainer's internal standard (standards v2). Each one names its source in its first lines. Read on 2026-11-27 at the commit given; modified only where the standard's decisions require.
 
 | File | Source and revision | Licence | Change |
 |---|---|---|---|

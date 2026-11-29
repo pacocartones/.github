@@ -1,4 +1,4 @@
-<!-- Adapted from stevemao/github-issue-templates, checklist/PULL_REQUEST_TEMPLATE.md (commit 82f4289), CC0 1.0. Modified: a summary, an optional follow-ups section and an AI-assistance section added. -->
+<!-- Adapted from stevemao/github-issue-templates, checklist/PULL_REQUEST_TEMPLATE.md (commit 82f4289), CC0 1.0. Modified: a summary, a follow-ups section and an AI-assistance section added. -->
 
 ### What and why
 
