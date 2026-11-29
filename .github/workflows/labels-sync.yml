@@ -103,9 +103,11 @@ jobs:
             fi
             owner="${GITHUB_REPOSITORY%%/*}"
             repo_name="${GITHUB_REPOSITORY#*/}"
+            # shellcheck disable=SC2016 # GraphQL variables, not shell ones: the label goes in as -f label=.
             query='query($owner:String!,$name:String!,$label:String!){repository(owner:$owner,name:$name){label(name:$label){name issues{totalCount} pullRequests{totalCount}}}}'
             # Prints "<issues>,<prs>": each a non-negative integer, or empty when it is not one;
             # nothing at all when the answer has errors or is not this label.
+            # shellcheck disable=SC2016 # jq variables, not shell ones.
             counts_jq='(.data.repository.label // null) as $l
               | if .errors != null or ($l | type) != "object" or $l.name != $label then empty
                 else [$l.issues.totalCount, $l.pullRequests.totalCount]
