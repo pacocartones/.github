@@ -1,0 +1,21 @@
+name: Commit policy
+
+# This repository's own use of the reusable commit policy, by local path. Its own workflow, not a
+# ci.yml job: a title is edited without a new commit, so it runs on edited too, and the other CI
+# jobs do not. The check name stays "Commit policy / Commit policy".
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  commit-policy:
+    name: Commit policy
+    permissions:
+      contents: read
+    uses: ./.github/workflows/commit-policy.yml

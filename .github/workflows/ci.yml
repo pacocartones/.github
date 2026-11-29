@@ -1,8 +1,9 @@
 name: CI
 
 # This repository's own checks: actionlint on every workflow, the policy tests
-# (npm test) through the reusable Verify workflow, the reusable Commit policy, and
-# CodeQL (JavaScript/TypeScript) through the reusable CodeQL workflow.
+# (npm test) through the reusable Verify workflow, and CodeQL (JavaScript/TypeScript)
+# through the reusable CodeQL workflow. The reusable Commit policy runs from
+# commit-policy-caller.yml, which also runs when a pull request title is edited.
 on:
   pull_request:
   push:
@@ -37,13 +38,6 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/verify.yml
-
-  commit-policy:
-    name: Commit policy
-    if: ${{ github.event_name == 'pull_request' }}
-    permissions:
-      contents: read
-    uses: ./.github/workflows/commit-policy.yml
 
   codeql:
     name: CodeQL
