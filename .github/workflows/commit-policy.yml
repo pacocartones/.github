@@ -9,8 +9,9 @@ name: Commit policy
 #     Other contributors keep their own identities and attribution choices.
 #  3. A pull request from a branch of the repository itself uses a branch name that
 #     matches `branch-pattern` (by default standards v2: type/short-slug, dots only in a
-#     vX.Y.Z segment, or release/vX.Y.Z). Branches in forks are not checked; Dependabot's
-#     dependabot/* branches are exempt.
+#     vX.Y.Z segment, or release/vX.Y.Z; plus the shared exemptions bot/*, codex-security/arp_*,
+#     changeset-release/main and gh-pages, which exist only where a tool uses them). Branches in
+#     forks are not checked; Dependabot's dependabot/* branches are exempt when Dependabot opened them.
 # Ported from free-llm-api-hub's scripts/check-commit-policy.sh. tests/commit-policy.test.mjs
 # runs the script below as it is written here.
 on:
@@ -29,9 +30,9 @@ on:
         type: string
         default: pacocartones
       branch-pattern:
-        description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z).
+        description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z), plus the shared exemptions for tool branches (bot/*, codex-security/arp_<hex32>, changeset-release/main, gh-pages).
         type: string
-        default: '^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]*|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]*|v[0-9]+\.[0-9]+\.[0-9]+)|[a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|release/v[0-9]+\.[0-9]+\.[0-9]+)$'
+        default: '^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]*|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]*|v[0-9]+\.[0-9]+\.[0-9]+)|[a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|release/v[0-9]+\.[0-9]+\.[0-9]+|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$'
 
 permissions: {}
 
