@@ -45,13 +45,17 @@ on:
         description: Newline-separated "Name <email>" pairs that are also valid maintainer identities (for example a second maintainer, one line per address). Their names and emails also mark a commit as a maintainer commit. Default empty.
         type: string
         default: ''
+      runner:
+        description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
+        type: string
+        default: '"ubuntu-latest"'
 
 permissions: {}
 
 jobs:
   commits:
     name: Commit policy
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && github.event_name != 'pull_request_target' && fromJSON(inputs.runner) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
