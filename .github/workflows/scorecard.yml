@@ -1,7 +1,7 @@
 # Copied from ossf/scorecard-action, examples/scorecard.yml at commit df56f2d (2026-11-24),
 # https://github.com/ossf/scorecard-action, Apache-2.0 (templates/LICENSES/Apache-2.0.txt). Unmodified
 # below this header except one change, recorded in THIRD_PARTY.md: github/codeql-action/upload-sarif
-# is pinned to v4.39.4, the version codeql.yml uses (was v4.39.3). For public repositories only.
+# is pinned to the version codeql.yml uses (was v4.39.3). For public repositories only.
 ---
 # This workflow uses actions that are not certified by GitHub. They are
 # provided by a third-party and are governed by separate terms of
