@@ -34,7 +34,7 @@ function inputDefault(name) {
 const SCRIPT = policyScript(WORKFLOW);
 const PACO = { name: 'Paco Cartones', email: '253313177+pacocartones@users.noreply.github.com' };
 
-function run({ name, email, message = 'change', branch, headRepo = 'pacocartones/repo', prAuthor = 'someone', pr = true, extraIdentities, title, titlePattern, noEventFile = false }) {
+function run({ name, email, message = 'change', branch, headRepo = 'pacocartones/repo', prAuthor = 'someone', prAuthorId, maintainerId, pr = true, extraIdentities, title, titlePattern, noEventFile = false }) {
   const dir = mkdtempSync(join(tmpdir(), 'commit-policy-'));
   try {
     const git = (args, env = {}) => execFileSync('git', args, { cwd: dir, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
@@ -46,7 +46,7 @@ function run({ name, email, message = 'change', branch, headRepo = 'pacocartones
     });
     const head = git(['rev-parse', 'HEAD']);
     const event = join(dir, 'event.json');
-    writeFileSync(event, JSON.stringify({ pull_request: { head: { repo: { full_name: headRepo } }, user: { login: prAuthor }, ...(title === undefined ? {} : { title }) } }));
+    writeFileSync(event, JSON.stringify({ pull_request: { head: { repo: { full_name: headRepo } }, user: { login: prAuthor, ...(prAuthorId === undefined ? {} : { id: prAuthorId }) }, ...(title === undefined ? {} : { title }) } }));
     const script = join(dir, 'policy.sh');
     writeFileSync(script, SCRIPT);
     const res = spawnSync('bash', [script], {
@@ -59,6 +59,7 @@ function run({ name, email, message = 'change', branch, headRepo = 'pacocartones
         MAINTAINER_NAME: inputDefault('maintainer-name'),
         MAINTAINER_EMAIL: inputDefault('maintainer-email'),
         MAINTAINER_LOGIN: inputDefault('maintainer-login'),
+        MAINTAINER_ID: maintainerId ?? inputDefault('maintainer-id'),
         BRANCH_PATTERN: inputDefault('branch-pattern'),
         MAINTAINER_PATTERNS: inputDefault('maintainer-patterns'),
         EXTRA_IDENTITIES: extraIdentities ?? inputDefault('extra-identities'),
@@ -339,4 +340,41 @@ test('outside a pull request the title is not checked', () => {
   const r = run({ ...PACO, prAuthor: 'pacocartones', title: 'v1.2.3', pr: false });
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /Not a pull request event/);
+});
+
+// Rule 4 knows the maintainer by numeric account id as well as by login.
+test('maintainer-id defaults to the numeric id of the maintainer account', () => {
+  assert.equal(inputDefault('maintainer-id'), '253313177');
+  assert.match(WORKFLOW, /\n {10}MAINTAINER_ID: \$\{\{ inputs\.maintainer-id \}\}\n/);
+});
+
+test('the id matches and the login does not (renamed account): the title is checked', () => {
+  const bad = run({ ...PACO, prAuthor: 'paco-renamed', prAuthorId: 253313177, title: 'add a thing' });
+  assert.equal(bad.code, 1, bad.out);
+  assert.match(bad.out, /::error title=Pull request title::/);
+  assert.equal(run({ ...PACO, prAuthor: 'paco-renamed', prAuthorId: 253313177, title: 'fix: a thing' }).code, 0);
+});
+
+test('the login matches and the id does not: the title is checked, as today', () => {
+  const r = run({ ...PACO, prAuthor: 'pacocartones', prAuthorId: 12345678, title: 'add a thing' });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /Pull request title/);
+});
+
+test('neither the id nor the login matches: the title is not checked', () => {
+  for (const prAuthorId of [12345678, 1253313177, 2533131770, 25331317]) {
+    const r = run({ ...PACO, prAuthor: 'someone', prAuthorId, title: 'add a thing' });
+    assert.equal(r.code, 0, `${prAuthorId}\n${r.out}`);
+    assert.doesNotMatch(r.out, /Pull request title/);
+  }
+});
+
+test('an empty maintainer-id or an event without an id leaves only the login', () => {
+  const noInput = run({ ...PACO, prAuthor: 'paco-renamed', prAuthorId: 253313177, maintainerId: '', title: 'add a thing' });
+  assert.equal(noInput.code, 0, noInput.out);
+  assert.equal(run({ ...PACO, prAuthor: 'pacocartones', prAuthorId: 253313177, maintainerId: '', title: 'add a thing' }).code, 1, 'the login still decides');
+  const noId = run({ ...PACO, prAuthor: 'someone', title: 'add a thing' });
+  assert.equal(noId.code, 0, noId.out);
+  assert.equal(run({ ...PACO, prAuthor: 'pacocartones', title: 'add a thing' }).code, 1, 'no id in the event: the login decides');
+  assert.equal(run({ ...PACO, prAuthor: 'someone', prAuthorId: null, title: 'add a thing' }).code, 0, 'a null id is no id');
 });
