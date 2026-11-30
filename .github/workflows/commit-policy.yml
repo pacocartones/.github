@@ -16,8 +16,11 @@ name: Commit policy
 #     vX.Y.Z segment, or release/vX.Y.Z; plus the shared exemptions bot/*, codex-security/arp_*,
 #     changeset-release/main and gh-pages, which exist only where a tool uses them). Branches in
 #     forks are not checked; Dependabot's dependabot/* branches are exempt when Dependabot opened them.
-#  4. A pull request opened by `maintainer-login` (compared case-insensitively) has a title that
-#     matches `title-pattern`: by default a Conventional Commits header with a type of the default
+#  4. A pull request opened by the maintainer has a title that matches `title-pattern`. The
+#     maintainer is the pull request author whose numeric account id (.pull_request.user.id) equals
+#     `maintainer-id`, so a renamed account still counts, or whose login equals `maintainer-login`
+#     (compared case-insensitively); with an empty `maintainer-id`, or no id in the event, only the
+#     login decides. The pattern is by default a Conventional Commits header with a type of the default
 #     branch-pattern, an optional (scope), an optional ! and ": <subject>". Other authors (outside
 #     contributors, Dependabot, Apps) are not checked. The title is read from the event file, so a
 #     rerun reads the old title: the caller runs on `edited` for a corrected title.
@@ -35,9 +38,13 @@ on:
         type: string
         default: 253313177+pacocartones@users.noreply.github.com
       maintainer-login:
-        description: The maintainer's GitHub login.
+        description: The maintainer's GitHub login. For the title check (rule 4) a pull request is the maintainer's when its author has this login (compared case-insensitively) or the maintainer-id.
         type: string
         default: pacocartones
+      maintainer-id:
+        description: The maintainer's numeric GitHub account id. For the title check (rule 4) a pull request whose author has exactly this id is the maintainer's even after a rename of the login. Empty leaves only maintainer-login.
+        type: string
+        default: '253313177'
       branch-pattern:
         description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z), plus the shared exemptions for tool branches (bot/*, codex-security/arp_<hex32>, changeset-release/main, gh-pages).
         type: string
@@ -51,7 +58,7 @@ on:
         type: string
         default: ''
       title-pattern:
-        description: 'Extended regular expression that the title of a pull request opened by maintainer-login must match, as one string. The default is a Conventional Commits header with a type of the default branch-pattern, an optional (scope) in a-z, 0-9, dot, underscore, slash and hyphen, an optional !, then ": " and a subject. Empty turns the title check off.'
+        description: 'Extended regular expression that the title of a pull request opened by the maintainer (maintainer-id or maintainer-login) must match, as one string. The default is a Conventional Commits header with a type of the default branch-pattern, an optional (scope) in a-z, 0-9, dot, underscore, slash and hyphen, an optional !, then ": " and a subject. Empty turns the title check off.'
         type: string
         default: '^(feat|fix|docs|data|test|ci|chore|refactor)(\([a-z0-9._/-]+\))?!?: [^[:space:]].*$'
       runner:
@@ -82,6 +89,7 @@ jobs:
           MAINTAINER_NAME: ${{ inputs.maintainer-name }}
           MAINTAINER_EMAIL: ${{ inputs.maintainer-email }}
           MAINTAINER_LOGIN: ${{ inputs.maintainer-login }}
+          MAINTAINER_ID: ${{ inputs.maintainer-id }}
           BRANCH_PATTERN: ${{ inputs.branch-pattern }}
           MAINTAINER_PATTERNS: ${{ inputs.maintainer-patterns }}
           EXTRA_IDENTITIES: ${{ inputs.extra-identities }}
@@ -165,10 +173,19 @@ jobs:
           fi
 
           # The title is read from the event file, never pasted into this script; a pull request opened
-          # by the maintainer login (any case) must match TITLE_PATTERN as one string.
+          # by the maintainer must match TITLE_PATTERN as one string. The maintainer is the author whose
+          # numeric id equals MAINTAINER_ID (a renamed account keeps its id) or whose login equals the
+          # maintainer login (any case); an empty MAINTAINER_ID or an event without an id leaves the login.
           if [ -n "${TITLE_PATTERN:-}" ] && [ -f "${GITHUB_EVENT_PATH:-}" ]; then
             pr_author="$(jq -r '.pull_request.user.login // empty' "$GITHUB_EVENT_PATH")"
-            if [ -n "$pr_author" ] && [ "$(lower "$pr_author")" = "$login_l" ]; then
+            pr_author_id="$(jq -r '.pull_request.user.id // empty' "$GITHUB_EVENT_PATH")"
+            by_maintainer=0
+            if [ -n "${MAINTAINER_ID:-}" ] && [ -n "$pr_author_id" ] && [ "$pr_author_id" = "$MAINTAINER_ID" ]; then
+              by_maintainer=1
+            elif [ -n "$pr_author" ] && [ "$(lower "$pr_author")" = "$login_l" ]; then
+              by_maintainer=1
+            fi
+            if [ "$by_maintainer" -eq 1 ]; then
               pr_title="$(jq -r '.pull_request.title // empty' "$GITHUB_EVENT_PATH")"
               if ! [[ "$pr_title" =~ $TITLE_PATTERN ]]; then
                 # Workflow-command escaping, so the title stays one line of text in the annotation.
