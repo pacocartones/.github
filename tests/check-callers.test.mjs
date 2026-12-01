@@ -3,11 +3,11 @@
 // repository list injected. Each run must leave its temporary directory removed.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { checkCallers, repoLinks, workflowCalls } from '../scripts/check-callers.mjs';
+import { anonymousEnv, checkCallers, repoLinks, workflowCalls } from '../scripts/check-callers.mjs';
 
 const BASE = mkdtempSync(join(tmpdir(), 'check-callers-test-'));
 const HUB = join(BASE, 'hub');
@@ -109,7 +109,7 @@ test('the good case: pins on main, inputs that exist, required callers, links th
   assert.equal(r.code, 0);
   assert.ok(r.infos.some((l) => l.includes('.github/workflows/verify.yml:7 verify: pinned at') && l.includes('1 commit(s) of main changed it since')), r.infos.join('\n'));
   assert.ok(r.infos.some((l) => l.includes('.github/workflows/not-blocked.yaml:3 not-blocked:') && l.includes('0 commit(s)')), r.infos.join('\n'));
-  assert.ok(r.infos.some((l) => l.includes('checked 2 workflow call(s) and 3 blob or tree link(s)')), r.infos.join('\n'));
+  assert.ok(r.infos.some((l) => l.includes('checked 2 workflow call(s) and 3 link(s) (blob, tree, or the root with a fragment)')), r.infos.join('\n'));
 });
 
 for (const [name, files, want] of [
@@ -175,8 +175,125 @@ test('a repository that cannot be cloned exits 2 and the others are still checke
 
 test('the temporary directory is removed after an error too', async () => {
   const broken = { ...caller(GOOD_CALLS()), required: undefined };
-  await assert.rejects(checkCallers({ repos: [broken], hub: HUB, main: 'refs/heads/main', tmpRoot: TMP }));
+  const good = caller(GOOD_CALLS());
+  const r = await checkCallers({ repos: [broken, good], hub: HUB, main: 'refs/heads/main', tmpRoot: TMP });
+  assert.equal(r.code, 2);
+  assert.deepEqual(r.lines.filter((l) => l.startsWith('error:')), [`error: ${broken.name} - could not be checked`]);
+  assert.ok(r.lines.some((l) => l.startsWith(`info: ${good.name} - checked 2 workflow call(s)`)), 'the next repository was checked');
   assert.deepEqual(readdirSync(TMP), []);
+});
+
+/** Every finding line starts with «error:» or «info:» and holds no control character. */
+function assertClean(lines) {
+  for (const l of lines) {
+    assert.match(l, /^(error|info): /, JSON.stringify(l));
+    assert.doesNotMatch(l, /[\x00-\x1f\x7f]/, JSON.stringify(l));
+  }
+}
+
+test('a link with %00, %0A or another control character is one error line that does not print it, and the rest is still checked', async () => {
+  const bad = caller({
+    ...GOOD_CALLS(),
+    'docs/BAD.md': [
+      '# Bad',
+      'https://github.com/pacocartones/.github/blob/main/README%00.md',
+      'https://github.com/pacocartones/.github/blob/main/README%0A.md#pinning-by-sha',
+      'https://github.com/pacocartones/.github/blob/main/GONE.md',
+      'https://github.com/pacocartones/.github/blob/main/README.md#pinning-by-sha',
+      'https://github.com/pacocartones/.github/blob/main/README.md#a%1Bb',
+      'https://github.com/pacocartones/.github/blob/ma\x1bin/README.md',
+    ].join('\n'),
+  });
+  const next = caller(callsWith('docs/X.md', '# X\nhttps://github.com/pacocartones/.github/blob/main/ALSO-GONE.md\n'));
+  const r = await run([bad, next]);
+  assert.equal(r.code, 1);
+  assertClean(r.lines);
+  assert.deepEqual(r.errors.map((l) => l.replace(/caller-\d+/, 'X')), [
+    'error: X docs/BAD.md:2 link to blob/main: path has a control character, not checked',
+    'error: X docs/BAD.md:3 link to blob/main: path has a control character, not checked',
+    'error: X docs/BAD.md:4 link to blob/main/GONE.md: no such path',
+    'error: X docs/BAD.md:6 link to blob/main/README.md: fragment has a control character, not checked',
+    'error: X docs/BAD.md:7 link has a control character, not checked',
+    'error: X docs/X.md:2 link to blob/main/ALSO-GONE.md: no such path',
+  ]);
+  assert.ok(r.infos.some((l) => l.startsWith(`info: ${bad.name} - checked 2 workflow call(s) and 6 link(s)`)), r.infos.join('\n'));
+  assert.ok(r.infos.some((l) => l.startsWith(`info: ${next.name} .github/workflows/verify.yml:7 verify: pinned at`)), r.infos.join('\n'));
+});
+
+for (const [name, c] of [['NUL', '\x00'], ['ESC', '\x1b']]) {
+  test(`a uses: with a raw ${name} is one error line that does not print it, and the rest is still checked`, async () => {
+    const bad = caller({
+      ...GOOD_CALLS(),
+      '.github/workflows/other.yml': `jobs:\n  x:\n    uses: pacocartones/.github/.github/workflows/verify.yml@${A}${c}\n  y:\n    uses: pacocartones/.github/.github/workflows/new.yml@${A}\n`,
+      'docs/X.md': '# X\nhttps://github.com/pacocartones/.github/blob/main/GONE.md\n',
+    });
+    const next = caller(callsWith('.github/workflows/verify.yml', verifyAt(`verify.yml@${'f'.repeat(40)}`)));
+    const r = await run([bad, next]);
+    assert.equal(r.code, 1);
+    assertClean(r.lines);
+    assert.deepEqual(r.errors.map((l) => l.replace(/caller-\d+/, 'X')), [
+      'error: X .github/workflows/other.yml:3 call has a control character in its path, ref or inputs, not checked',
+      'error: X .github/workflows/other.yml:5 new: .github/workflows/new.yml does not exist at ' + A.slice(0, 12),
+      'error: X docs/X.md:2 link to blob/main/GONE.md: no such path',
+      `error: X .github/workflows/verify.yml:3 verify: commit ${'f'.repeat(40)} is not in pacocartones/.github`,
+    ]);
+    assert.ok(!r.lines.some((l) => l.includes('missing a caller')));
+  });
+}
+
+test('a file name with a control character is one error line that does not print it', async () => {
+  const r = await run([caller({
+    ...GOOD_CALLS(),
+    'docs/a\x1bb.md': '# A\nhttps://github.com/pacocartones/.github/blob/main/GONE.md\n',
+    '.github/workflows/x\x1by.yml': `jobs:\n  x:\n    uses: pacocartones/.github/.github/workflows/verify.yml@${C}\n`,
+  })]);
+  assert.equal(r.code, 1);
+  assertClean(r.lines);
+  assert.deepEqual(r.errors.map((l) => l.replace(/caller-\d+/, 'X')), [
+    'error: X .github/workflows a workflow file name has a control character, not read',
+    'error: X - a Markdown file name has a control character, not read',
+  ]);
+});
+
+test('a link to the repository root with a fragment is checked as README.md on main', async () => {
+  const r = await run([caller({
+    ...GOOD_CALLS(),
+    'docs/ROOT.md': [
+      '# Root',
+      'Good: https://github.com/pacocartones/.github#pinning-by-sha and [slash](https://github.com/pacocartones/.github/#pinning-by-sha).',
+      'Readme: https://github.com/pacocartones/.github?tab=readme-ov-file#readme',
+      'Broken: <https://github.com/pacocartones/.github/?tab=readme-ov-file#no-such-heading>',
+      'Skipped: https://github.com/pacocartones/.github?tab=security-ov-file#no-such-heading',
+      'Skipped: https://github.com/pacocartones/.github and https://github.com/pacocartones/.github/issues#x',
+    ].join('\n'),
+  })]);
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.errors.map((l) => l.replace(/caller-\d+/, 'X')), [
+    'error: X docs/ROOT.md:4 link to the repository root#no-such-heading: no such heading in README.md on main',
+  ]);
+  assert.ok(r.infos.some((l) => l.includes('checked 2 workflow call(s) and 4 link(s) (blob, tree, or the root with a fragment)')), r.infos.join('\n'));
+});
+
+test("a .gitconfig in the HOME of whoever runs it has no effect on the clone", async () => {
+  const home = join(BASE, 'home-with-gitconfig');
+  mkdirSync(home);
+  // Rewrites every file:// URL to a path that does not exist: a clone that reads it fails.
+  writeFileSync(join(home, '.gitconfig'), `[url "file://${join(BASE, 'nowhere')}/"]\n\tinsteadOf = file://${BASE}/\n`);
+  const saved = { HOME: process.env.HOME, GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL };
+  process.env.HOME = home;
+  delete process.env.GIT_CONFIG_GLOBAL;
+  try {
+    assert.notEqual(spawnSync('git', ['config', '--global', '--get-regexp', 'insteadof'], { encoding: 'utf8' }).stdout, '', 'the .gitconfig is in effect here');
+    const r = await run([caller(GOOD_CALLS())]);
+    assert.deepEqual(r.errors, []);
+    assert.equal(r.code, 0);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
+  const env = anonymousEnv(join(TMP, 'h'));
+  assert.equal(env.HOME, join(TMP, 'h'));
+  assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null');
+  assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
 });
 
 test('a shallow .github is refused', async () => {

@@ -5,16 +5,24 @@
 //      commit, it is a workflow_call workflow, and every input passed under `with:` exists there;
 //      how many commits of main changed that file since the pin is printed as information;
 //   b. every link to https://github.com/pacocartones/.github in their Markdown files (not in
-//      CHANGELOG.md, not in code) resolves: blob/main and tree/main paths exist on main, a
-//      blob/<sha> path exists at that commit, and a #fragment of a Markdown file names a heading;
+//      CHANGELOG.md, not in code, not on indented lines) resolves: blob/main and tree/main paths
+//      exist on main, a blob/<sha> path exists at that commit, a #fragment of a Markdown file names
+//      a heading, and a link to the repository root with a #fragment (no query, or
+//      ?tab=readme-ov-file) names a heading of README.md on main (#readme always does); other root
+//      links, issues, pulls and the like are not checked;
 //   c. each repository calls the workflows it must call (REPOS below); an extra caller is information;
-//   d. a repository that cannot be cloned is reported and the others are still checked.
-// Each repository is cloned anonymously (no credential helper, no askpass, no extra header),
+//   d. a repository that cannot be cloned, or whose check throws, is reported and the others are
+//      still checked.
+// Text of a caller with a control character (a file name, or the ref, path or inputs of a call, or
+// a link) is reported as one error line that does not print it, and is neither printed nor passed
+// to git.
+// Each repository is cloned anonymously (no credential helper, no askpass, no extra header, no
+// global or system git config, a HOME of its own so no .gitconfig or .netrc of whoever runs it),
 // depth 1, with a time limit, into a temporary directory that is removed at the end. Exit 0 all
-// right, 1 something does not resolve, 2 a repository could not be read (2 wins over 1).
+// right, 1 something does not resolve, 2 a repository could not be read or checked (2 wins over 1).
 // It prints one line per finding and never prints file contents or a URL. Standard library only.
 import { spawn, spawnSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +41,8 @@ export const REPOS = [
 ];
 
 const SHA = /^[0-9a-f]{40}$/;
+/** A control character (C0 or DEL): never printed and never passed to git. */
+const CTRL = /[\x00-\x1f\x7f]/;
 const indent = (line) => line.match(/^ */)[0].length;
 /** A line without its YAML comment (a `#` at the start or after a space, outside quotes). */
 function uncomment(line) {
@@ -177,8 +187,11 @@ export function repoLinks(text) {
 const git = (cwd, args, opts = {}) => spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 64 << 20, ...opts });
 const ok = (r) => r.status === 0;
 
-/** The environment for an anonymous clone: no askpass, no prompt, no injected git config. */
-function anonymousEnv() {
+/**
+ * The environment for an anonymous clone: no askpass, no prompt, no injected git config, no global
+ * or system git config, and `home` as HOME so no .gitconfig or .netrc of whoever runs it is used.
+ */
+export function anonymousEnv(home) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (/^(GIT_ASKPASS|SSH_ASKPASS|GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)|GIT_TERMINAL_PROMPT|GH_TOKEN|GITHUB_TOKEN)$/.test(k)) continue;
@@ -186,16 +199,19 @@ function anonymousEnv() {
   }
   env.GIT_TERMINAL_PROMPT = '0';
   env.GCM_INTERACTIVE = 'never';
+  env.GIT_CONFIG_GLOBAL = '/dev/null';
+  env.GIT_CONFIG_NOSYSTEM = '1';
+  env.HOME = home;
   return env;
 }
 
 /** Clones `url` at depth 1 into `dest`; resolves to null, or the reason it could not be read. */
-function clone(url, dest, timeoutMs) {
+function clone(url, dest, home, timeoutMs) {
   return new Promise((resolve) => {
     const child = spawn('git', [
       '-c', 'credential.helper=', '-c', 'core.askPass=', '-c', 'http.extraHeader=', '-c', 'core.hooksPath=/dev/null',
       'clone', '--quiet', '--depth', '1', '--single-branch', '--no-tags', '--', url, dest,
-    ], { env: anonymousEnv(), stdio: 'ignore' });
+    ], { env: anonymousEnv(home), stdio: 'ignore' });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeoutMs);
     child.on('error', () => { clearTimeout(timer); resolve('git could not be started'); });
@@ -239,10 +255,12 @@ function checkRepo(repo, dir, hub, main, findings) {
   let wfFiles = [];
   try { wfFiles = readdirSync(wfDir).filter((n) => /\.ya?ml$/.test(n) && lstatSync(join(wfDir, n)).isFile()).sort(); } catch { /* none */ }
   for (const name of wfFiles) {
+    if (CTRL.test(name)) { fail('.github/workflows', 'a workflow file name has a control character, not read'); continue; }
     const rel = `.github/workflows/${name}`;
     for (const call of workflowCalls(readFileSync(join(wfDir, name), 'utf8'))) {
       const where = `${rel}:${call.line}`;
       calls++;
+      if ([call.path, call.ref, ...call.inputs].some((t) => CTRL.test(t))) { fail(where, 'call has a control character in its path, ref or inputs, not checked'); continue; }
       const m = call.path.match(/^\.github\/workflows\/([^/]+)\.ya?ml$/);
       if (!m) { fail(where, `${call.path} is not a workflow file of ${OWNER_REPO}`); continue; }
       called.add(m[1]);
@@ -267,14 +285,29 @@ function checkRepo(repo, dir, hub, main, findings) {
 
   // b. the links.
   for (const rel of walk(dir).filter((p) => /\.md$/i.test(p) && !/(^|\/)CHANGELOG\.md$/i.test(p)).sort()) {
+    if (CTRL.test(rel)) { fail('-', 'a Markdown file name has a control character, not read'); continue; }
     for (const { line, url } of repoLinks(readFileSync(join(dir, rel), 'utf8'))) {
       const where = `${rel}:${line}`;
+      const root = url.match(/^https:\/\/github\.com\/pacocartones\/\.github\/?(\?[^#]*)?#(.+)$/i);
       const u = url.match(/^https:\/\/github\.com\/pacocartones\/\.github\/(blob|tree)\/([^/?#]+)\/([^?#]*)(\?[^#]*)?(?:#(.*))?$/i);
-      if (!u) continue; // the repository itself, issues, pulls and the like
+      if (root && (root[1] ?? '?tab=readme-ov-file') === '?tab=readme-ov-file') {
+        // The repository root with a fragment: GitHub shows README.md of main there.
+        links++;
+        const fragment = root[2];
+        if (CTRL.test(url)) { fail(where, 'link to the repository root has a control character, not checked'); continue; }
+        let anchor;
+        try { anchor = decodeURIComponent(fragment).toLowerCase(); } catch { anchor = fragment.toLowerCase(); }
+        if (CTRL.test(anchor)) { fail(where, 'link to the repository root has a control character, not checked'); continue; }
+        if (anchor !== 'readme' && !anchors(show(main, 'README.md') ?? '').has(anchor)) fail(where, `link to the repository root#${fragment}: no such heading in README.md on main`);
+        continue;
+      }
+      if (!u) continue; // the repository itself without a fragment, issues, pulls and the like
       links++;
+      if (CTRL.test(url)) { fail(where, 'link has a control character, not checked'); continue; }
       const [, kind, ref, rawPath, query, fragment] = u;
       let path;
       try { path = decodeURIComponent(rawPath).replace(/\/+$/, ''); } catch { fail(where, `link to ${kind}/${ref}: path is not valid URL encoding`); continue; }
+      if (CTRL.test(path)) { fail(where, `link to ${kind}/${ref}: path has a control character, not checked`); continue; }
       let rev;
       if (ref === 'main') rev = main;
       else if (SHA.test(ref)) {
@@ -286,11 +319,12 @@ function checkRepo(repo, dir, hub, main, findings) {
       if (fragment && /\.md$/i.test(path) && !/(^|&)plain=1(&|$)/.test((query ?? '').slice(1))) {
         let anchor;
         try { anchor = decodeURIComponent(fragment).toLowerCase(); } catch { anchor = fragment.toLowerCase(); }
+        if (CTRL.test(anchor)) { fail(where, `link to ${label}: fragment has a control character, not checked`); continue; }
         if (!anchors(show(rev, path) ?? '').has(anchor)) fail(where, `link to ${label}#${fragment}: no such heading`);
       }
     }
   }
-  info('-', `checked ${calls} workflow call(s) and ${links} blob or tree link(s)`);
+  info('-', `checked ${calls} workflow call(s) and ${links} link(s) (blob, tree, or the root with a fragment)`);
 }
 
 /** The ref of main in the hub checkout: origin/main if it exists, else main. */
@@ -320,13 +354,21 @@ export async function checkCallers({ repos = REPOS, hub = ROOT, main, tmpRoot = 
     } else {
       for (const [i, repo] of repos.entries()) {
         const dest = join(workDir, String(i));
-        const why = await clone(repo.url, dest, timeoutMs);
+        const home = join(workDir, `home-${i}`);
+        mkdirSync(home);
+        const why = await clone(repo.url, dest, home, timeoutMs);
         if (why) {
           findings.push({ level: 'error', repo: repo.name, file: '-', what: `could not be read: ${why}` });
           unreadable = true;
           continue;
         }
-        checkRepo(repo, dest, hub, ref, findings);
+        try {
+          checkRepo(repo, dest, hub, ref, findings);
+        } catch {
+          // Never the message: it can hold a caller's text.
+          findings.push({ level: 'error', repo: repo.name, file: '-', what: 'could not be checked' });
+          unreadable = true;
+        }
       }
     }
   } finally {
@@ -342,6 +384,6 @@ export async function checkCallers({ repos = REPOS, hub = ROOT, main, tmpRoot = 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const { code, lines } = await checkCallers();
   for (const line of lines) console.log(line);
-  console.log(code === 0 ? 'callers check: all right' : code === 1 ? 'callers check: something does not resolve' : 'callers check: a repository could not be read');
+  console.log(code === 0 ? 'callers check: all right' : code === 1 ? 'callers check: something does not resolve' : 'callers check: a repository could not be read or checked');
   process.exitCode = code;
 }
