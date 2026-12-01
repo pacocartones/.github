@@ -61,6 +61,25 @@ const FAKE_GH = [
   '',
 ].join('\n');
 
+// The real perl and cmp: a stand-in that fails one of their calls passes the others on to them.
+const REAL = Object.fromEntries(['perl', 'cmp'].map((tool) => [tool, spawnSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim()]));
+
+/** A perl that fails the `step` ('first' or 'second') of the `at`-th look for a footer, and prints nothing then. */
+const failingPerl = (step, at) => [
+  '#!/bin/sh',
+  'case "$*" in',
+  "  *'my $footer'*) step=first; : > \"$FAKE_DIR/looks/$(( $(ls \"$FAKE_DIR/looks\" | wc -l) + 1 ))\" ;;",
+  "  *' -pe '*) step=second ;;",
+  '  *) step=other ;;',
+  'esac',
+  `if [ "$step" = ${step} ] && [ "$(ls "$FAKE_DIR/looks" | wc -l)" -eq ${at} ]; then exit 1; fi`,
+  `exec ${REAL.perl} "$@"`,
+  '',
+].join('\n');
+
+/** A cmp that answers 2 (trouble) when one of its files is `file`. */
+const failingCmp = (file) => ['#!/bin/sh', `case "$*" in *${file}*) exit 2 ;; esac`, `exec ${REAL.cmp} "$@"`, ''].join('\n');
+
 // Words that must never reach the log, the summary or an argument of gh: the title the API
 // returns with every item, and what gh prints on a failed call (here with a canary in it, to show
 // that the script never relays gh's own output).
@@ -89,21 +108,26 @@ function answer(spec) {
 /**
  * Run the script for one event. `reads` are the answers to the GETs in order (the last one repeats;
  * by default [body]), `write` the answer to the write (by default a 200 that returns the item).
- * `onPr` runs issue_comment on a pull request instead of an issue.
+ * `onPr` runs issue_comment on a pull request instead of an issue. `tools` are stand-ins for other
+ * commands, { name: shell script }, put before the real ones on PATH.
  * Returns { code, out, calls, reads, writes, args, payload, summary }: calls holds every gh call as
  * { args, out, err, input }; args and payload are those of the write, null when nothing was written.
  */
-function run({ event = 'issue_comment', body, reads = [body], write = { status: 200, json: { id: 1, title: TITLE, body: 'written' } }, authorId = '253313177', onPr = false }) {
+function run({ event = 'issue_comment', body, reads = [body], write = { status: 200, json: { id: 1, title: TITLE, body: 'written' } }, authorId = '253313177', onPr = false, tools = {} }) {
   const dir = mkdtempSync(join(tmpdir(), 'ai-footer-'));
   try {
     const bin = join(dir, 'bin');
-    for (const sub of ['bin', 'calls', 'reads', 'answers']) mkdirSync(join(dir, sub));
+    for (const sub of ['bin', 'calls', 'reads', 'answers', 'looks']) mkdirSync(join(dir, sub));
     const put = (name, a) => { for (const k of ['code', 'head', 'out', 'err']) writeFileSync(join(dir, 'answers', `${name}.${k}`), String(a[k])); };
     reads.forEach((spec, i) => put(`read-${i + 1}`, answer(spec)));
     put('read-last', answer(reads[reads.length - 1]));
     put('write', answer(write));
     writeFileSync(join(bin, 'gh'), FAKE_GH);
     chmodSync(join(bin, 'gh'), 0o755);
+    for (const [name, text] of Object.entries(tools)) {
+      writeFileSync(join(bin, name), text);
+      chmodSync(join(bin, name), 0o755);
+    }
     const script = join(dir, 'strip.sh');
     writeFileSync(script, SCRIPT);
     const runnerTemp = join(dir, 'tmp');
@@ -483,6 +507,39 @@ test('a 200 whose answer is not an item fails the job and writes nothing', () =>
     assert.notEqual(r.code, 0, r.out);
     assert.equal(r.writes.length, 0);
     assert.equal(r.out.match(/::error::/g)?.length, 1, r.out);
+  }
+});
+
+// A condition (`if`, `||`) turns `set -e` off, also inside the function it calls: a tool that fails
+// while the script looks for a footer must stop it, or an empty file would be taken for the new text.
+const WITH_FOOTER = `Text QWV-BODY.\n\n${FOOTER}`;
+const WITHOUT_FOOTER = 'Text QWV-BODY, no footer.';
+for (const [what, tools, reads, readCount] of [
+  ['the first step of strip fails', { perl: failingPerl('first', 1) }, [WITH_FOOTER], 1],
+  ['the first step of strip fails on a body with no footer', { perl: failingPerl('first', 1) }, [WITHOUT_FOOTER], 1],
+  ['only the second step of strip fails', { perl: failingPerl('second', 1) }, [WITH_FOOTER], 1],
+  ['the first step fails after the body changed', { perl: failingPerl('first', 2) }, [`Old.\n\n${FOOTER}`, WITH_FOOTER], 2],
+  ['the second step fails after the body changed', { perl: failingPerl('second', 2) }, [`Old.\n\n${FOOTER}`, WITH_FOOTER], 2],
+  ['cmp cannot compare the body with the stripped one', { cmp: failingCmp('stripped.md') }, [WITH_FOOTER], 1],
+  ['cmp cannot compare a body with no footer with the stripped one', { cmp: failingCmp('stripped.md') }, [WITHOUT_FOOTER], 1],
+  ['cmp cannot compare the two reads', { cmp: failingCmp('again.md') }, [WITH_FOOTER], 2],
+]) {
+  test(`${what}: the job fails with one ::error:: line and writes nothing`, () => {
+    const r = run({ reads, tools });
+    assert.equal(r.writes.length, 0, `no write: ${JSON.stringify(r.payload)}\n${r.out}`);
+    assert.notEqual(r.code, 0, r.out);
+    assert.equal(r.out.match(/::error::/g)?.length, 1, r.out);
+    assert.equal(r.reads.length, readCount, r.out);
+    assert.doesNotMatch(r.out, /::notice::|QWV-|Generated/);
+    assert.equal(r.summary, null, 'no summary line');
+  });
+}
+
+test('the stand-ins for perl and cmp pass the other calls on', () => {
+  for (const tools of [{ perl: failingPerl('first', 9) }, { cmp: failingCmp('no-such-file') }]) {
+    const r = run({ reads: [WITH_FOOTER], tools });
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(r.payload, { body: 'Text QWV-BODY.' });
   }
 });
 
