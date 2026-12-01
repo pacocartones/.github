@@ -138,7 +138,7 @@ accept data/free-limits-backfill-4
 accept data/kilo-gateway-rate-limits
 accept data/new-providers-1
 accept data/numeric-free-limits
-accept data/port-free-gpu-cloud-credits
+accept data/port-free-example-records
 accept data/provider-batch-10
 accept data/provider-batch-11
 accept data/provider-batch-4
