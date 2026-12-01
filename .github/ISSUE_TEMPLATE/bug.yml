@@ -9,7 +9,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to fill out this bug report! Security problems go through SECURITY.md, not an issue.
+        Thanks for taking the time to fill out this bug report! Security problems go through [SECURITY.md](https://github.com/pacocartones/.github/blob/main/SECURITY.md), not an issue.
   - type: checkboxes
     attributes:
       label: Is there an existing issue for this?
@@ -64,7 +64,7 @@ body:
       label: Validations
       description: Before submitting the issue, please make sure you do the following
       options:
-        - label: Follow our Code of Conduct (CODE_OF_CONDUCT.md).
+        - label: Follow our [Code of Conduct](https://github.com/pacocartones/.github/blob/main/CODE_OF_CONDUCT.md).
           required: true
-        - label: Check that this is a concrete bug. For questions, see SUPPORT.md.
+        - label: Check that this is a concrete bug. For questions, see [SUPPORT.md](https://github.com/pacocartones/.github/blob/main/SUPPORT.md).
           required: true
