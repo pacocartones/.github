@@ -269,6 +269,8 @@ git ls-remote https://github.com/pacocartones/.github refs/heads/main
 
 Copy the SHA it prints into `uses: pacocartones/.github/.github/workflows/<file>.yml@<sha> # main YYYY-MM-DD`. To take a change, update the SHA in a pull request and let CI run on it. `@main` also works but runs whatever is on `main` at the time, so use it only where that is wanted.
 
+Once a week, and by hand, [`callers-check.yml`](.github/workflows/callers-check.yml) runs [`scripts/check-callers.mjs`](scripts/check-callers.mjs), which clones the public repositories listed there anonymously and checks that each pin is a full SHA on `main` where the file exists as a `workflow_call` with every input passed, that their Markdown `blob`/`tree` links into this repository resolve (heading included), and that each calls the workflows it must; it does not check private repositories, changes nothing, opens no issue, only reports how far behind a pin is, and stops running once GitHub turns off a public repository's schedules after 60 days without activity.
+
 ## Security rules
 
 [`tests/workflow-policy.test.mjs`](tests/workflow-policy.test.mjs) enforces these on every workflow in this repository, including the next one added:
@@ -288,13 +290,13 @@ This repository has no releases, tags or CHANGELOG: callers pin its reusable wor
 
 ## Developing this repository
 
-[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow, the tests through the local `verify.yml`, and CodeQL (`javascript-typescript`) through the local `codeql.yml`. [`commit-policy-caller.yml`](.github/workflows/commit-policy-caller.yml) runs the local `commit-policy.yml` on every pull request, and again when its title is edited, without the other jobs; its check is still `Commit policy / Commit policy`. [`ai-footer-caller.yml`](.github/workflows/ai-footer-caller.yml) runs the local `ai-footer-strip.yml` on this repository's issues, pull request descriptions, comments and reviews, and [`not-blocked-caller.yml`](.github/workflows/not-blocked-caller.yml) the local `not-blocked.yml`. [`scorecard.yml`](.github/workflows/scorecard.yml) runs OpenSSF Scorecard on pushes to `main`, weekly and on branch-protection changes. [`.github/actionlint.yaml`](.github/actionlint.yaml) lets actionlint accept the top-level `cache-mode` key in that file only, until actionlint knows it.
+[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow, the tests through the local `verify.yml`, and CodeQL (`javascript-typescript`) through the local `codeql.yml`. [`commit-policy-caller.yml`](.github/workflows/commit-policy-caller.yml) runs the local `commit-policy.yml` on every pull request, and again when its title is edited, without the other jobs; its check is still `Commit policy / Commit policy`. [`ai-footer-caller.yml`](.github/workflows/ai-footer-caller.yml) runs the local `ai-footer-strip.yml` on this repository's issues, pull request descriptions, comments and reviews, and [`not-blocked-caller.yml`](.github/workflows/not-blocked-caller.yml) the local `not-blocked.yml`. [`callers-check.yml`](.github/workflows/callers-check.yml) runs the weekly check of the callers ([Pinning by SHA](#pinning-by-sha)), never on a pull request. [`scorecard.yml`](.github/workflows/scorecard.yml) runs OpenSSF Scorecard on pushes to `main`, weekly and on branch-protection changes. [`.github/actionlint.yaml`](.github/actionlint.yaml) lets actionlint accept the top-level `cache-mode` key in that file only, until actionlint knows it.
 
 ```bash
 npm test
 ```
 
-[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs) runs the script of `ai-footer-strip.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, the runner input, the workflow rules above and the community files. To lint locally:
+[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs) runs the script of `ai-footer-strip.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, the runner input, the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
 
 ```bash
 go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12

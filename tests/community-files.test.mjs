@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, dirname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { anchors } from '../scripts/markdown-anchors.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(ROOT, path), 'utf8').replace(/\r\n/g, '\n');
@@ -131,23 +132,6 @@ function thirdPartyFiles(text) {
     for (const m of lines[i].split('|')[1].matchAll(/`([^`]+)`/g)) files.add(m[1]);
   }
   return files;
-}
-
-/** GitHub's anchor for a heading: lower case, punctuation dropped, spaces to hyphens, -1, -2 for repeats. */
-function anchors(text) {
-  const out = new Set();
-  const count = new Map();
-  let fence = false;
-  for (const line of text.split('\n')) {
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    const m = !fence && line.match(/^#{1,6}\s+(.*?)\s*#*\s*$/);
-    if (!m) continue;
-    const base = m[1].replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, '$1').toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/ /g, '-');
-    const n = count.get(base) ?? 0;
-    count.set(base, n + 1);
-    out.add(n ? `${base}-${n}` : base);
-  }
-  return out;
 }
 
 /** Problems of the relative links in one Markdown file: the file exists here and so does its #fragment. */
