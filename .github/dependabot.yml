@@ -5,6 +5,9 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    # A release is proposed once it is 7 days old; security updates do not wait.
+    cooldown:
+      default-days: 7
     labels: ["dependencies"]
     # codeql-action init, analyze and upload-sarif must move together (one version), so they share one pull request.
     groups:
@@ -15,4 +18,7 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    # A release is proposed once it is 7 days old; security updates do not wait.
+    cooldown:
+      default-days: 7
     labels: ["dependencies"]
