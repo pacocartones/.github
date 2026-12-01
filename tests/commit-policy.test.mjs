@@ -468,7 +468,7 @@ test('with require-body, the message holds no text of the body and the header is
     assert.throws(() => readFileSync(marker), 'nothing in the header ran');
     const lines = r.out.split('\n').filter((l) => l.startsWith('::error title=Commit body::'));
     assert.equal(lines.length, 1, r.out);
-    assert.equal(lines[0], bodyError(r.head, header.replace('%', '%25'), 'feat'));
+    assert.equal(lines[0], bodyError(r.head, header.replaceAll('%', '%25'), 'feat'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
