@@ -1,6 +1,6 @@
 # Project Governance
 
-*Adapted from the CNCF project-template, Apache-2.0. Modified.* Source: [`GOVERNANCE-maintainer.md`](https://github.com/cncf/project-template/blob/main/GOVERNANCE-maintainer.md) at commit `e66ba44`, [licence](https://www.apache.org/licenses/LICENSE-2.0). Trimmed for a project with one maintainer: the Maintainer Council, voting, meetings and CNCF resources are removed, and decisions follow the declared-leader model that [Open Source Guides](https://opensource.guide/leadership-and-governance/) describes.
+*Adapted from the CNCF project-template, Apache-2.0. Modified.* Source: [`GOVERNANCE-maintainer.md`](https://github.com/cncf/project-template/blob/main/GOVERNANCE-maintainer.md) at commit `e66ba44`, [licence](https://www.apache.org/licenses/LICENSE-2.0). Trimmed and partly rewritten for a project with one maintainer: the Maintainer Council, voting, meetings and CNCF resources are removed, the decision, joining, conduct, security, evolution and amendment sections are reworded, and decisions follow the declared-leader model that [Open Source Guides](https://opensource.guide/leadership-and-governance/) describes.
 
 This governance explains how the project is run.
 

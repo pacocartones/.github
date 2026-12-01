@@ -5,7 +5,7 @@ blank_issues_enabled: false
 contact_links:
   - name: Questions and support
     url: https://github.com/pacocartones/.github/blob/main/SUPPORT.md
-    about: Please ask questions here, not in an issue.
+    about: How to ask a question, and where.
   - name: Security vulnerability
     url: https://github.com/pacocartones/.github/blob/main/SECURITY.md
     about: Please report security vulnerabilities privately, as described here.

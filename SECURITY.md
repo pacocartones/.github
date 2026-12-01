@@ -1,6 +1,6 @@
 # Security Policy
 
-*Adapted from the [OpenSSF Guide to coordinated vulnerability disclosure for open source projects](https://github.com/ossf/oss-vulnerability-guide) (`templates/security_policies/github_security_policy.md`, commit `40ecfe2`), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: reports go through GitHub private vulnerability reporting instead of e-mail, and a supported-versions section is added, as [GitHub Docs](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/add-security-policy) suggests.*
+*Adapted from the [OpenSSF Guide to coordinated vulnerability disclosure for open source projects](https://github.com/ossf/oss-vulnerability-guide) (`templates/security_policies/github_security_policy.md`, commit `40ecfe2`), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modified: title and headings added; reports go through GitHub private vulnerability reporting instead of e-mail, with a request not to open a public issue; a supported-versions section, as [GitHub Docs](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/add-security-policy) suggests, and a line for private repositories are added; the response-time sentence is reworded.*
 
 ## Supported Versions
 
