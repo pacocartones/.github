@@ -27,7 +27,7 @@ Notes:
 - Issue templates are all-or-nothing: if a repository has any valid template or `config.yml` in its own `.github/ISSUE_TEMPLATE/`, none of these defaults is used there.
 - The forms set the account's issue type with `type:` and apply no labels. The label set is [`.github/labels.tsv`](.github/labels.tsv) (labels v2): if a form ever applies a label, it must exist here and in every repository that uses the form.
 - Inherited files are not in clones: agents read them here.
-- `SECURITY.md` relies on private vulnerability reporting, which is enabled per repository (Settings → Code security).
+- `SECURITY.md` relies on private vulnerability reporting, which is enabled per repository (Settings → Advanced Security).
 - A license cannot be inherited; every repository needs its own `LICENSE`.
 
 ## Reusable workflows
