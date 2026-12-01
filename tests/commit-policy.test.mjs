@@ -82,7 +82,7 @@ test('the inputs default to the maintainer identity and the branch naming rule',
   const version = String.raw`v[0-9]+\.[0-9]+\.[0-9]+`;
   assert.equal(inputDefault('branch-pattern'),
     `^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|${version})-)+([a-z0-9]+|${version})|[a-z0-9]+|${version})|release/${version}` +
-    `|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$`);
+    `|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main)$`);
   assert.equal(inputDefault('maintainer-patterns'), String.raw`^(maintainer|agent:.*)$|@hq\.local$`);
   assert.equal(inputDefault('extra-identities'), '');
 });
@@ -112,11 +112,11 @@ test('a slug has no empty segment: no leading, trailing or doubled hyphen', () =
 });
 
 test('the shared tool branches pass and other tool prefixes fail', () => {
-  for (const branch of ['bot/regenerate-data', 'codex-security/arp_0123456789abcdef0123456789abcdef', 'changeset-release/main', 'gh-pages']) {
+  for (const branch of ['bot/regenerate-data', 'codex-security/arp_0123456789abcdef0123456789abcdef', 'changeset-release/main']) {
     const r = run({ ...PACO, branch });
     assert.equal(r.code, 0, `${branch}\n${r.out}`);
   }
-  for (const branch of ['claude/zen-albattani-22a5d9', 'codex/task', 'copilot/fix-1', 'codex-security/arp_123', 'changeset-release/next', 'renovate/lodash', 'bot/', 'bot/Upper']) {
+  for (const branch of ['gh-pages', 'claude/zen-albattani-22a5d9', 'codex/task', 'copilot/fix-1', 'codex-security/arp_123', 'changeset-release/next', 'renovate/lodash', 'bot/', 'bot/Upper']) {
     const r = run({ ...PACO, branch });
     assert.equal(r.code, 1, `${branch}\n${r.out}`);
     assert.match(r.out, /Branch name/);
