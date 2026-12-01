@@ -21,8 +21,9 @@ name: AI footer strip
 # it writes nothing. That narrows the window and does not close it: the API has no conditional
 # write, so an edit that lands between the last read and the write can still be overwritten.
 # A read that answers 404 or 410 means the item no longer exists: the job ends green, writes
-# nothing and logs the kind of object. Any other failed read, and any failed write, fails the
-# job with one ::error:: line. It checks out nothing and runs no code from the repository.
+# nothing and logs the kind of object. Any other failed read, any failed write, and a tool that
+# fails while looking for the footer or comparing the bodies, fails the job with one ::error::
+# line. It checks out nothing and runs no code from the repository.
 # Each edit leaves a notice and a line in the job summary (event, id, URL); it never posts a
 # comment.
 # Based on free-llm-api-hub's .github/workflows/ai-footer-strip.yml.
@@ -118,8 +119,8 @@ jobs:
                 $rule = $i if $i >= 0 && $l[$i] =~ /\A {0,3}---[ \t]*\r?\n?\z/ && ($i == 0 || $l[$i - 1] =~ $blank);
               }
               print map { $_ == $rule || $l[$_] =~ $footer ? () : $l[$_] } 0 .. $#l;
-            ' "$1" > "$2"
-            perl -0777 -pe 's/(?:\r?\n[ \t]*)+\z//' "$2" > "$3"
+            ' "$1" > "$2" &&
+              perl -0777 -pe 's/(?:\r?\n[ \t]*)+\z//' "$2" > "$3"
           }
           # The HTTP status of a call: the first line gh prints with -i ("HTTP/1.1 404 Not Found"),
           # before any header or byte of the response, so no text of the item can stand there.
@@ -154,9 +155,27 @@ jobs:
                 exit 1 ;;
             esac
           }
+          # Whether two files are the same: 0 same, 1 different; cmp answering 2 (trouble) stops the job.
+          same() {
+            local rc=0
+            cmp -s "$1" "$2" || rc=$?
+            if [ "$rc" -gt 1 ]; then
+              echo "::error::Could not compare the text of the $kind $id; nothing written."
+              exit 1
+            fi
+            return "$rc"
+          }
+          # Called in a condition, which turns set -e off in here too: each failure stops the job by
+          # itself, or an empty file could pass for the text without its footer.
           has_footer() {
-            strip "$1" "$RUNNER_TEMP/stripped.md" "$RUNNER_TEMP/clean.md"
-            ! cmp -s "$1" "$RUNNER_TEMP/stripped.md"
+            if ! strip "$1" "$RUNNER_TEMP/stripped.md" "$RUNNER_TEMP/clean.md"; then
+              echo "::error::Could not look for a footer in the $kind $id; nothing written."
+              exit 1
+            fi
+            if same "$1" "$RUNNER_TEMP/stripped.md"; then
+              return 1
+            fi
+            return 0
           }
           read_body "$RUNNER_TEMP/body.md"
           if ! has_footer "$RUNNER_TEMP/body.md"; then
@@ -168,7 +187,7 @@ jobs:
           # does not close it.
           for attempt in 1 2 3; do
             read_body "$RUNNER_TEMP/again.md"
-            if cmp -s "$RUNNER_TEMP/body.md" "$RUNNER_TEMP/again.md"; then
+            if same "$RUNNER_TEMP/body.md" "$RUNNER_TEMP/again.md"; then
               jq -Rs '{body: .}' "$RUNNER_TEMP/clean.md" > "$RUNNER_TEMP/payload.json"
               if ! gh api -i -X "$method" "$endpoint" --input "$RUNNER_TEMP/payload.json" > "$RUNNER_TEMP/write.http" 2> "$RUNNER_TEMP/write.err"; then
                 status=$(status_of "$RUNNER_TEMP/write.http")
