@@ -199,8 +199,12 @@ jobs:
 - The script reads the text inside the step with `gh api` (a GET of the endpoint it would write to: the issue, the pull request, the comment, the review comment or the review itself) into a file under `$RUNNER_TEMP`, and takes the body byte for byte; without a footer it writes nothing.
 - With a footer, right before writing it reads the item again and compares the two bodies byte for byte: if they differ it strips the new one and reads again, three times at most, then fails without writing; if the new body has no footer it writes nothing. This narrows the window and does not close it: the API has no conditional write, so an edit that lands between the last read and the write can still be overwritten.
 - A read that answers 404 or 410 means the item no longer exists: the job ends green, writes nothing and logs the kind of object, never its text. Any other failed read (403 included), any failed write, and a tool that fails while looking for the footer fail the job with one `::error::` line; gh's own output is never shown.
-- No inputs but [`runner`](#runner-input), no checkout; each edit leaves a notice and a job-summary line with the event, id and URL, and no comment.
+- Inputs: `maintainer-id` (below) and [`runner`](#runner-input); no checkout; each edit leaves a notice and a job-summary line with the event, id and URL, and no comment.
 - Its own edit does not trigger other workflows, so a check of the caller that read the description with the footer stays red until the next push or edit.
+
+| Input | Default | Description |
+|---|---|---|
+| `maintainer-id` | `253313177` | The maintainer's numeric GitHub account id: only text written by this account is edited, even after a rename of the login. Empty, or anything that is not a number, edits nothing. |
 
 Permissions: `issues: write`, `pull-requests: write`.
 
