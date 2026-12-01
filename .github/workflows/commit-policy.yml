@@ -13,9 +13,9 @@ name: Commit policy
 #     Other contributors keep their own identities and attribution choices.
 #  3. A pull request from a branch of the repository itself uses a branch name that
 #     matches `branch-pattern` (by default standards v2: type/short-slug, dots only in a
-#     vX.Y.Z segment, or release/vX.Y.Z; plus the shared exemptions bot/*, codex-security/arp_*,
-#     changeset-release/main and gh-pages, which exist only where a tool uses them). Branches in
-#     forks are not checked; Dependabot's dependabot/* branches are exempt when Dependabot opened them.
+#     vX.Y.Z segment, or release/vX.Y.Z; plus the shared exemptions bot/*, codex-security/arp_* and
+#     changeset-release/main, which exist only where a tool uses them). Branches in forks are not
+#     checked; Dependabot's dependabot/* branches are exempt when Dependabot opened them.
 #  4. A pull request opened by the maintainer has a title that matches `title-pattern`. The
 #     maintainer is the pull request author whose numeric account id (.pull_request.user.id) equals
 #     `maintainer-id`, so a renamed account still counts, or whose login equals `maintainer-login`
@@ -46,9 +46,9 @@ on:
         type: string
         default: '253313177'
       branch-pattern:
-        description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z), plus the shared exemptions for tool branches (bot/*, codex-security/arp_<hex32>, changeset-release/main, gh-pages).
+        description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z), plus the shared exemptions for tool branches (bot/*, codex-security/arp_<hex32>, changeset-release/main).
         type: string
-        default: '^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|[a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|release/v[0-9]+\.[0-9]+\.[0-9]+|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$'
+        default: '^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|[a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|release/v[0-9]+\.[0-9]+\.[0-9]+|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main)$'
       maintainer-patterns:
         description: Extended regular expression, matched case-insensitively against each author and committer name and email; a match also marks the commit as a maintainer commit. It catches tool or agent identities that must never author maintainer commits, so such a commit must use a maintainer identity. The default catches the names "maintainer" and "agent:*" and addresses ending in @hq.local. Empty matches nothing.
         type: string
