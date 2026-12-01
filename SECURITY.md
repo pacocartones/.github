@@ -4,7 +4,7 @@
 
 ## Supported Versions
 
-Only the latest release (the highest `vX.Y.Z` tag) receives security fixes. A repository with other needs keeps its own copy of this file with a version table.
+Only the latest release (the highest `vX.Y.Z` tag), or the default branch until there is one, receives security fixes. A repository with other needs keeps its own copy of this file with a version table.
 
 ## Reporting a Vulnerability
 

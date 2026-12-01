@@ -6,6 +6,7 @@ Default community health files and reusable GitHub Actions workflows for [@pacoc
 - [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip), [not-blocked](#not-blocked), [runner input](#runner-input)
 - [Pinning by SHA](#pinning-by-sha)
 - [Security rules](#security-rules)
+- [Releases](#releases)
 - [Developing this repository](#developing-this-repository)
 
 ## Community health files
@@ -23,7 +24,7 @@ GitHub uses these files in every repository owned by @pacocartones, private ones
 
 Notes:
 
-- Issue templates are all-or-nothing: if a repository has any file in its own `.github/ISSUE_TEMPLATE/`, none of these defaults is used there.
+- Issue templates are all-or-nothing: if a repository has any valid template or `config.yml` in its own `.github/ISSUE_TEMPLATE/`, none of these defaults is used there.
 - The forms set the account's issue type with `type:` and apply no labels. The label set is [`.github/labels.tsv`](.github/labels.tsv) (labels v2): if a form ever applies a label, it must exist here and in every repository that uses the form.
 - Inherited files are not in clones: agents read them here.
 - `SECURITY.md` relies on private vulnerability reporting, which is enabled per repository (Settings → Code security).
@@ -33,13 +34,13 @@ Notes:
 
 Each workflow runs on `workflow_call` only, grants nothing at the top (`permissions: {}`), declares the narrowest permissions per job, pins every action by full commit SHA, checks out with `persist-credentials: false`, and needs no secrets. A called workflow can never get more permissions than the calling job grants, so each example below grants exactly what the workflow needs.
 
-In the examples, replace `<sha>` with a full commit SHA of this repository (see [Pinning by SHA](#pinning-by-sha)).
+In the examples, replace `<sha>` with a full commit SHA of this repository (see [Pinning by SHA](#pinning-by-sha)). A check's name is `<caller job> / <job name>`: the caller's job `name` (its id, when it has none), then the name of the job in the reusable workflow, for example `commit-policy / Commit policy`.
 
 `verify`, `commit-policy`, `ai-footer-strip` and `not-blocked` also take a `runner` input, for private repositories only: see [Runner input](#runner-input).
 
 ### verify
 
-[`.github/workflows/verify.yml`](.github/workflows/verify.yml): sets up Node from `.nvmrc`, runs `npm ci --ignore-scripts`, then `npm test` and `npm run check` when `package.json` defines them, then any extra commands.
+[`.github/workflows/verify.yml`](.github/workflows/verify.yml), for a Node project with a `package-lock.json`: sets up Node from `.nvmrc`, runs `npm ci --ignore-scripts`, then `npm test` and `npm run check` when `package.json` defines them, then any extra commands.
 
 Also takes [`runner`](#runner-input).
 
@@ -63,7 +64,7 @@ jobs:
   verify:
     permissions:
       contents: read
-    uses: pacocartones/.github/.github/workflows/verify.yml@<sha> # main 2026-11-26
+    uses: pacocartones/.github/.github/workflows/verify.yml@<sha> # main YYYY-MM-DD
     with:
       extra-commands: |
         npm run lint
@@ -72,7 +73,7 @@ jobs:
 
 ### commit-policy
 
-[`.github/workflows/commit-policy.yml`](.github/workflows/commit-policy.yml): for `pull_request` events, checks only the new commits of the pull request (base..head):
+[`.github/workflows/commit-policy.yml`](.github/workflows/commit-policy.yml): for `pull_request` events, checks only the new commits of the pull request (base..head, merge commits left out):
 
 1. A commit whose author or committer looks like the maintainer must use exactly the maintainer name and email, or exactly one of the `extra-identities` pairs. It looks like the maintainer when a name or email is the maintainer name or login, the maintainer email or the login's noreply address, a name or email of an `extra-identities` pair, or when it matches `maintainer-patterns`. By default that pattern catches the tool and agent identities `maintainer`, `agent:*` and `@hq.local` addresses, which must never author maintainer commits.
 2. Such a commit carries no AI co-author trailer (`Co-authored-by: Claude …`, `Copilot`, `Codex`, …) and no "Generated with/by …" footer. Other contributors keep their own identities and attribution choices.
@@ -103,10 +104,10 @@ on:
     types: [opened, edited, synchronize, reopened] # edited: a corrected title is checked again
 permissions: {}
 jobs:
-  commits:
+  commit-policy:
     permissions:
       contents: read
-    uses: pacocartones/.github/.github/workflows/commit-policy.yml@<sha> # main 2026-11-26
+    uses: pacocartones/.github/.github/workflows/commit-policy.yml@<sha> # main YYYY-MM-DD
 ```
 
 The `uses:` line lives in the pull request's own tree, so a pull request could point it elsewhere. Make the check required in branch protection and review changes to workflow files.
@@ -118,7 +119,7 @@ The `uses:` line lives in the pull request's own tree, so a pull request could p
 | Input | Default | Description |
 |---|---|---|
 | `language` | `javascript-typescript` | CodeQL language (`python`, `actions`, …). |
-| `build-mode` | `none` | `none`, `autobuild` or `manual`. |
+| `build-mode` | `none` | `none` or `autobuild`. |
 
 Permissions: `security-events: write`, `actions: read`, `contents: read`.
 
@@ -132,12 +133,12 @@ on:
   workflow_dispatch: {}
 permissions: {}
 jobs:
-  analyze:
+  codeql:
     permissions:
       security-events: write
       actions: read
       contents: read
-    uses: pacocartones/.github/.github/workflows/codeql.yml@<sha> # main 2026-11-26
+    uses: pacocartones/.github/.github/workflows/codeql.yml@<sha> # main YYYY-MM-DD
 ```
 
 For several languages, add `strategy: { matrix: { language: [javascript-typescript, actions] } }` to the job and pass `with: { language: '${{ matrix.language }}' }`.
@@ -148,7 +149,7 @@ For several languages, add `strategy: { matrix: { language: [javascript-typescri
 
 | Input | Default | Description |
 |---|---|---|
-| `labels-file` | `.github/labels.tsv` | The shared labels file (the account's standard set). |
+| `labels-file` | `.github/labels.tsv` | The shared labels file (the account's standard set), in the calling repository. |
 | `extra-labels-file` | `.github/labels.extra.tsv` | The repository's own extra labels; skipped if the file does not exist. |
 | `prune` | `false` | Delete labels that are in neither file and that no issue or pull request carries. |
 
@@ -173,7 +174,7 @@ on:
   workflow_dispatch:
     inputs:
       prune:
-        description: Delete labels that are not in .github/labels.tsv
+        description: Delete unused labels that are in neither labels file
         type: boolean
         default: false
 permissions: {}
@@ -183,14 +184,14 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
-    uses: pacocartones/.github/.github/workflows/labels-sync.yml@<sha> # main 2026-11-26
+    uses: pacocartones/.github/.github/workflows/labels-sync.yml@<sha> # main YYYY-MM-DD
     with:
       prune: ${{ inputs.prune }}
 ```
 
 ### ai-footer-strip
 
-[`.github/workflows/ai-footer-strip.yml`](.github/workflows/ai-footer-strip.yml): when @pacocartones opens or edits an issue or a pull request (its description), or posts or edits a comment, review comment or review, removes a line that is entirely an AI footer (`Generated by|with` Claude Code, optionally as a link, with a robot emoji, `_`/`*` emphasis or a final period) and the blank lines it leaves at the end; when footers are the last text of the body (one, or several with only blank lines between them), one `---` line just before the first of them (only blank lines between them) goes too if a blank line or the start of the body comes before it, while a `---` under a line of text (a heading underline), one with text between it and the footer, or one before a footer that has text after it stays; nothing else in the text changes. The maintainer account is matched by its numeric id, so a renamed account is still recognized. The job gets only ids, the event name, the repository and the URL: no body or title goes into an expression, `env:`, a command line argument, the log, a notice or the job summary, because the Actions log prints a step's environment and a public log keeps that text after it is edited. The script reads the text inside the step with `gh api` (a GET of the endpoint it would write to: the issue, the pull request, the comment, the review comment or the review itself) into a file under `$RUNNER_TEMP`, and takes the body byte for byte; without a footer it writes nothing. With one, right before writing it reads the item again and compares the two bodies byte for byte: if they differ it strips the new one and reads again, three times at most, then fails without writing; if the new body has no footer it writes nothing. This narrows the window and does not close it: the API has no conditional write, so an edit that lands between the last read and the write can still be overwritten. A read that answers 404 or 410 means the item no longer exists: the job ends green, writes nothing and logs the kind of object, never its text. Any other failed read (403 included), any failed write, and a tool that fails while looking for the footer fail the job with one `::error::` line; gh's own output is never shown. No inputs but [`runner`](#runner-input), no checkout; each edit leaves a notice and a job-summary line with the event, id and URL, and no comment. Its own edit does not trigger other workflows, so a commit-policy check that already failed on the footer stays red until the next push or edit.
+[`.github/workflows/ai-footer-strip.yml`](.github/workflows/ai-footer-strip.yml): when @pacocartones opens or edits an issue or a pull request (its description), or posts or edits a comment, review comment or review, removes a line that is entirely an AI footer (`Generated by|with` Claude Code, optionally as a link, with a robot emoji, `_`/`*` emphasis or a final period) and the blank lines it leaves at the end; when footers are the last text of the body (one, or several with only blank lines between them), one `---` line just before the first of them (only blank lines between them) goes too if a blank line or the start of the body comes before it, while a `---` under a line of text (a heading underline), one with text between it and the footer, or one before a footer that has text after it stays; nothing else in the text changes. The maintainer account is matched by its numeric id, so a renamed account is still recognized. The job gets only ids, the event name, the repository and the URL: no body or title goes into an expression, `env:`, a command line argument, the log, a notice or the job summary, because the Actions log prints a step's environment and a public log keeps that text after it is edited. The script reads the text inside the step with `gh api` (a GET of the endpoint it would write to: the issue, the pull request, the comment, the review comment or the review itself) into a file under `$RUNNER_TEMP`, and takes the body byte for byte; without a footer it writes nothing. With one, right before writing it reads the item again and compares the two bodies byte for byte: if they differ it strips the new one and reads again, three times at most, then fails without writing; if the new body has no footer it writes nothing. This narrows the window and does not close it: the API has no conditional write, so an edit that lands between the last read and the write can still be overwritten. A read that answers 404 or 410 means the item no longer exists: the job ends green, writes nothing and logs the kind of object, never its text. Any other failed read (403 included), any failed write, and a tool that fails while looking for the footer fail the job with one `::error::` line; gh's own output is never shown. No inputs but [`runner`](#runner-input), no checkout; each edit leaves a notice and a job-summary line with the event, id and URL, and no comment. Its own edit does not trigger other workflows, so a check of the caller that read the description with the footer stays red until the next push or edit.
 
 Permissions: `issues: write`, `pull-requests: write`.
 
@@ -214,7 +215,7 @@ jobs:
     permissions:
       issues: write
       pull-requests: write
-    uses: pacocartones/.github/.github/workflows/ai-footer-strip.yml@<sha> # main 2026-11-30
+    uses: pacocartones/.github/.github/workflows/ai-footer-strip.yml@<sha> # main YYYY-MM-DD
 ```
 
 ### not-blocked
@@ -233,7 +234,7 @@ permissions: {}
 jobs:
   not-blocked:
     permissions: {}
-    uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # main 2026-11-30
+    uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # main YYYY-MM-DD
 ```
 
 ### Runner input
@@ -287,13 +288,13 @@ This repository has no releases, tags or CHANGELOG: callers pin its reusable wor
 
 ## Developing this repository
 
-[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow, the tests through the local `verify.yml`, and CodeQL (`javascript-typescript`) through the local `codeql.yml`. [`commit-policy-caller.yml`](.github/workflows/commit-policy-caller.yml) runs the local `commit-policy.yml` on every pull request, and again when its title is edited, without the other jobs; its check is still `Commit policy / Commit policy`. [`ai-footer-caller.yml`](.github/workflows/ai-footer-caller.yml) runs the local `ai-footer-strip.yml` on this repository's issues, pull request descriptions, comments and reviews. [`scorecard.yml`](.github/workflows/scorecard.yml) runs OpenSSF Scorecard on pushes to `main`, weekly and on branch-protection changes. [`.github/actionlint.yaml`](.github/actionlint.yaml) lets actionlint accept the top-level `cache-mode` key in that file only, until actionlint knows it.
+[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow, the tests through the local `verify.yml`, and CodeQL (`javascript-typescript`) through the local `codeql.yml`. [`commit-policy-caller.yml`](.github/workflows/commit-policy-caller.yml) runs the local `commit-policy.yml` on every pull request, and again when its title is edited, without the other jobs; its check is still `Commit policy / Commit policy`. [`ai-footer-caller.yml`](.github/workflows/ai-footer-caller.yml) runs the local `ai-footer-strip.yml` on this repository's issues, pull request descriptions, comments and reviews, and [`not-blocked-caller.yml`](.github/workflows/not-blocked-caller.yml) the local `not-blocked.yml`. [`scorecard.yml`](.github/workflows/scorecard.yml) runs OpenSSF Scorecard on pushes to `main`, weekly and on branch-protection changes. [`.github/actionlint.yaml`](.github/actionlint.yaml) lets actionlint accept the top-level `cache-mode` key in that file only, until actionlint knows it.
 
 ```bash
 npm test
 ```
 
-[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs) runs the script of `ai-footer-strip.yml` the same way, with a fake `gh`. To lint locally:
+[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs) runs the script of `ai-footer-strip.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, the runner input, the workflow rules above and the community files. To lint locally:
 
 ```bash
 go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
