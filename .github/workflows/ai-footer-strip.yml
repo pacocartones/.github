@@ -9,14 +9,23 @@ name: AI footer strip
 # Nothing else in the text changes (a Co-Authored-By line stays).
 # The maintainer account is matched by its numeric id (253313177), not its login: a renamed
 # account keeps its id.
-# It first checks the body carried by the event, through environment variables (never
-# interpolated into the script): without a footer there it makes no API call. With one, it
-# reads the current body again with a GET of the endpoint it would write to, strips that
-# text and writes only if it still has a footer, so an edit made between the event and the
-# write is kept. That narrows the window; an edit that lands between the GET and the write
-# can still be overwritten. A failed read fails the job and writes nothing. It checks out
-# nothing and runs no code from the repository. Each edit leaves a notice and a line in the
-# job summary; it never posts a comment.
+# How the text is read: the job gets only ids, the event name, the repository and the URL.
+# No body or title goes into an expression, env, a command line argument, the log, a notice or
+# the job summary, because the Actions log prints a step's environment and a public log keeps
+# that text after it is edited. The script reads the text inside the step with a GET of the
+# endpoint it would write to, into a file under $RUNNER_TEMP, and takes the body byte for byte
+# (jq -j, no newline added); gh's output, and its errors, go to files there and are never
+# printed. Without a footer it writes nothing. With one, right before writing it reads the item
+# again and compares the two bodies byte for byte; if they differ it strips the new one and
+# reads again, three times at most, then fails without writing; if the new body has no footer
+# it writes nothing. That narrows the window and does not close it: the API has no conditional
+# write, so an edit that lands between the last read and the write can still be overwritten.
+# A read that answers 404 or 410 means the item no longer exists: the job ends green, writes
+# nothing and logs the kind of object. Any other failed read, any failed write, and a tool that
+# fails while looking for the footer or comparing the bodies, fails the job with one ::error::
+# line. It checks out nothing and runs no code from the repository.
+# Each edit leaves a notice and a line in the job summary (event, id, URL); it never posts a
+# comment.
 # Based on free-llm-api-hub's .github/workflows/ai-footer-strip.yml.
 # tests/ai-footer-strip.test.mjs runs the script below as it is written here.
 on:
@@ -59,10 +68,6 @@ jobs:
       REPO: ${{ github.repository }}
       EVENT: ${{ github.event_name }}
       AUTHOR_ID: ${{ github.event.review.user.id || github.event.comment.user.id || github.event.pull_request.user.id || github.event.issue.user.id }}
-      ISSUE_BODY: ${{ github.event.issue.body }}
-      COMMENT_BODY: ${{ github.event.comment.body }}
-      REVIEW_BODY: ${{ github.event.review.body }}
-      PR_BODY: ${{ github.event.pull_request.body }}
       ISSUE: ${{ github.event.issue.number }}
       PR: ${{ github.event.pull_request.number }}
       COMMENT_ID: ${{ github.event.comment.id }}
@@ -80,16 +85,16 @@ jobs:
           method=PATCH
           case "$EVENT" in
             issues)
-              body=$ISSUE_BODY id=$ISSUE endpoint="repos/$REPO/issues/$ISSUE" ;;
+              kind=issue id=$ISSUE endpoint="repos/$REPO/issues/$ISSUE" ;;
             pull_request)
-              body=$PR_BODY id=$PR endpoint="repos/$REPO/pulls/$PR" ;;
+              kind='pull request' id=$PR endpoint="repos/$REPO/pulls/$PR" ;;
             issue_comment)
-              body=$COMMENT_BODY id=$COMMENT_ID endpoint="repos/$REPO/issues/comments/$COMMENT_ID" ;;
+              kind=comment id=$COMMENT_ID endpoint="repos/$REPO/issues/comments/$COMMENT_ID" ;;
             pull_request_review_comment)
-              body=$COMMENT_BODY id=$COMMENT_ID endpoint="repos/$REPO/pulls/comments/$COMMENT_ID" ;;
+              kind='review comment' id=$COMMENT_ID endpoint="repos/$REPO/pulls/comments/$COMMENT_ID" ;;
             pull_request_review)
               # GitHub updates a review's body with PUT, not PATCH.
-              body=$REVIEW_BODY id=$REVIEW_ID endpoint="repos/$REPO/pulls/$PR/reviews/$REVIEW_ID" method=PUT ;;
+              kind=review id=$REVIEW_ID endpoint="repos/$REPO/pulls/$PR/reviews/$REVIEW_ID" method=PUT ;;
             *)
               echo "nothing to do for $EVENT"
               exit 0 ;;
@@ -114,29 +119,91 @@ jobs:
                 $rule = $i if $i >= 0 && $l[$i] =~ /\A {0,3}---[ \t]*\r?\n?\z/ && ($i == 0 || $l[$i - 1] =~ $blank);
               }
               print map { $_ == $rule || $l[$_] =~ $footer ? () : $l[$_] } 0 .. $#l;
-            ' "$1" > "$2"
-            perl -0777 -pe 's/(?:\r?\n[ \t]*)+\z//' "$2" > "$3"
+            ' "$1" > "$2" &&
+              perl -0777 -pe 's/(?:\r?\n[ \t]*)+\z//' "$2" > "$3"
           }
-          # First the body of the event: no footer there, no API call.
-          printf '%s' "$body" > "$RUNNER_TEMP/event.md"
-          strip "$RUNNER_TEMP/event.md" "$RUNNER_TEMP/event-stripped.md" "$RUNNER_TEMP/event-clean.md"
-          if cmp -s "$RUNNER_TEMP/event.md" "$RUNNER_TEMP/event-stripped.md"; then
+          # The HTTP status of a call: the first line gh prints with -i ("HTTP/1.1 404 Not Found"),
+          # before any header or byte of the response, so no text of the item can stand there.
+          status_of() {
+            head -n 1 "$1" | awk '$1 ~ /^HTTP\// && $2 ~ /^[0-9][0-9][0-9]$/ { print $2 }'
+          }
+          # Reads the item into a file under $RUNNER_TEMP and writes its body to $1, byte for byte
+          # (jq -j adds no newline). gh's stdout and stderr go to files and are never printed: they
+          # can hold the text. 404 or 410: the item is gone, the job ends green and writes nothing.
+          read_body() {
+            local status
+            if gh api -i "$endpoint" > "$RUNNER_TEMP/read.http" 2> "$RUNNER_TEMP/read.err"; then
+              status=$(status_of "$RUNNER_TEMP/read.http")
+              if [ "$status" = 200 ] &&
+                perl -0777 -ne 'print $1 if /\A.*?\r?\n\r?\n(.*)\z/s' "$RUNNER_TEMP/read.http" > "$RUNNER_TEMP/read.json" &&
+                jq -j '.body // ""' "$RUNNER_TEMP/read.json" > "$1" 2> /dev/null; then
+                return 0
+              fi
+              echo "::error::Could not read the body of the $kind $id (HTTP ${status:-no status}, unexpected answer); nothing written."
+              exit 1
+            fi
+            status=$(status_of "$RUNNER_TEMP/read.http")
+            case "$status" in
+              404 | 410)
+                echo "the $kind $id no longer exists (HTTP $status); nothing written"
+                exit 0 ;;
+              '')
+                echo "::error::Could not read the $kind $id (no answer); nothing written."
+                exit 1 ;;
+              *)
+                echo "::error::Could not read the $kind $id (HTTP $status); nothing written."
+                exit 1 ;;
+            esac
+          }
+          # Whether two files are the same: 0 same, 1 different; cmp answering 2 (trouble) stops the job.
+          same() {
+            local rc=0
+            cmp -s "$1" "$2" || rc=$?
+            if [ "$rc" -gt 1 ]; then
+              echo "::error::Could not compare the text of the $kind $id; nothing written."
+              exit 1
+            fi
+            return "$rc"
+          }
+          # Called in a condition, which turns set -e off in here too: each failure stops the job by
+          # itself, or an empty file could pass for the text without its footer.
+          has_footer() {
+            if ! strip "$1" "$RUNNER_TEMP/stripped.md" "$RUNNER_TEMP/clean.md"; then
+              echo "::error::Could not look for a footer in the $kind $id; nothing written."
+              exit 1
+            fi
+            if same "$1" "$RUNNER_TEMP/stripped.md"; then
+              return 1
+            fi
+            return 0
+          }
+          read_body "$RUNNER_TEMP/body.md"
+          if ! has_footer "$RUNNER_TEMP/body.md"; then
             echo "no AI footer"
             exit 0
           fi
-          # Then the current body, read from the endpoint the edit goes to, byte for byte (jq -j adds
-          # no newline): a later edit of the author is stripped, not overwritten by the event's text.
-          if ! gh api "$endpoint" > "$RUNNER_TEMP/current.json"; then
-            echo "::error::Could not read the current body of $EVENT $id; nothing written."
-            exit 1
-          fi
-          jq -j '.body // ""' "$RUNNER_TEMP/current.json" > "$RUNNER_TEMP/body.md"
-          strip "$RUNNER_TEMP/body.md" "$RUNNER_TEMP/stripped.md" "$RUNNER_TEMP/clean.md"
-          if cmp -s "$RUNNER_TEMP/body.md" "$RUNNER_TEMP/stripped.md"; then
-            echo "the current body has no AI footer any more; nothing written"
-            exit 0
-          fi
-          jq -Rs '{body: .}' "$RUNNER_TEMP/clean.md" > "$RUNNER_TEMP/payload.json"
-          gh api -X "$method" "$endpoint" --input "$RUNNER_TEMP/payload.json" > /dev/null
-          echo "::notice::Removed an AI footer: $EVENT $id $URL"
-          echo "- Removed an AI footer: $EVENT $id $URL" >> "$GITHUB_STEP_SUMMARY"
+          # Right before writing, read again: the write goes out only if the body is still the one
+          # that was stripped. The API has no conditional write, so this narrows the window and
+          # does not close it.
+          for attempt in 1 2 3; do
+            read_body "$RUNNER_TEMP/again.md"
+            if same "$RUNNER_TEMP/body.md" "$RUNNER_TEMP/again.md"; then
+              jq -Rs '{body: .}' "$RUNNER_TEMP/clean.md" > "$RUNNER_TEMP/payload.json"
+              if ! gh api -i -X "$method" "$endpoint" --input "$RUNNER_TEMP/payload.json" > "$RUNNER_TEMP/write.http" 2> "$RUNNER_TEMP/write.err"; then
+                status=$(status_of "$RUNNER_TEMP/write.http")
+                echo "::error::Could not write the $kind $id (HTTP ${status:-no answer})."
+                exit 1
+              fi
+              echo "::notice::Removed an AI footer: $EVENT $id $URL"
+              echo "- Removed an AI footer: $EVENT $id $URL" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "the $kind $id changed between two reads (attempt $attempt of 3)"
+            mv "$RUNNER_TEMP/again.md" "$RUNNER_TEMP/body.md"
+            if ! has_footer "$RUNNER_TEMP/body.md"; then
+              echo "no AI footer"
+              exit 0
+            fi
+          done
+          echo "::error::The $kind $id kept changing between reads; nothing written."
+          exit 1

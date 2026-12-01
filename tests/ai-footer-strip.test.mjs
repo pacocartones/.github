@@ -1,7 +1,9 @@
 // The script inside .github/workflows/ai-footer-strip.yml, run as written there. A fake `gh`
-// on PATH records every API call instead of sending it and answers a GET with the current body
-// the case gives it, so each case shows what the workflow would read and PATCH (or that it would
-// not call the API at all).
+// on PATH records every API call instead of sending it: its arguments, what it printed on
+// stdout and stderr, and the payload of a write. It answers the n-th GET with the n-th answer the
+// case gives (the last one again after that), as the real gh does with -i: the status line, the
+// headers, a blank line, then the JSON. A case can make a read or the write fail with any HTTP
+// status, or with no answer at all. So each case shows what the workflow would read and write.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -28,46 +30,110 @@ function stripScript(text) {
 
 const SCRIPT = stripScript(WORKFLOW);
 
-// The fake gh writes the arguments of each call to calls/<n>, and the JSON payload of a write
-// (--input) to a file. A call without --input is a read: it prints current.json, or fails like
-// gh does when the file get-fails exists.
+// Call n leaves calls/n.args (one argument per line), calls/n.out and calls/n.err (what it
+// printed) and, for a write (--input), calls/n.input (the payload). A call without --input is a
+// read; the k-th read answers from answers/read-k, or answers/read-last when there is no such file.
 const FAKE_GH = [
   '#!/bin/sh',
-  'n=$(ls "$FAKE_DIR/calls" | wc -l)',
-  'printf \'%s\\n\' "$@" > "$FAKE_DIR/calls/$((n + 1))"',
-  'write=0',
-  'while [ $# -gt 0 ]; do',
-  '  if [ "$1" = --input ]; then write=1; if [ "$2" = - ]; then cat; else cat "$2"; fi > "$FAKE_DIR/stdin"; fi',
-  '  shift',
+  'd=$FAKE_DIR',
+  'n=$(( $(ls "$d/calls" | grep -c "\\.args$") + 1 ))',
+  'printf \'%s\\n\' "$@" > "$d/calls/$n.args"',
+  'include=0 input= prev=',
+  'for a in "$@"; do',
+  '  case "$a" in -i|--include) include=1 ;; esac',
+  '  if [ "$prev" = --input ]; then input=$a; fi',
+  '  prev=$a',
   'done',
-  'if [ "$write" = 0 ]; then',
-  '  if [ -e "$FAKE_DIR/get-fails" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
-  '  cat "$FAKE_DIR/current.json"',
+  'if [ -n "$input" ]; then',
+  '  cat "$input" > "$d/calls/$n.input"',
+  '  r="$d/answers/write"',
+  'else',
+  '  k=$(( $(ls "$d/reads" | wc -l) + 1 ))',
+  '  : > "$d/reads/$k"',
+  '  r="$d/answers/read-$k"',
+  '  if [ ! -e "$r.code" ]; then r="$d/answers/read-last"; fi',
   'fi',
+  '{ if [ "$include" = 1 ]; then cat "$r.head"; fi; cat "$r.out"; } > "$d/calls/$n.out"',
+  'cat "$r.err" > "$d/calls/$n.err"',
+  'cat "$d/calls/$n.out"',
+  'cat "$d/calls/$n.err" >&2',
+  'exit "$(cat "$r.code")"',
   '',
 ].join('\n');
 
+// The real perl and cmp: a stand-in that fails one of their calls passes the others on to them.
+const REAL = Object.fromEntries(['perl', 'cmp'].map((tool) => [tool, spawnSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' }).stdout.trim()]));
+
+/** A perl that fails the `step` ('first' or 'second') of the `at`-th look for a footer, and prints nothing then. */
+const failingPerl = (step, at) => [
+  '#!/bin/sh',
+  'case "$*" in',
+  "  *'my $footer'*) step=first; : > \"$FAKE_DIR/looks/$(( $(ls \"$FAKE_DIR/looks\" | wc -l) + 1 ))\" ;;",
+  "  *' -pe '*) step=second ;;",
+  '  *) step=other ;;',
+  'esac',
+  `if [ "$step" = ${step} ] && [ "$(ls "$FAKE_DIR/looks" | wc -l)" -eq ${at} ]; then exit 1; fi`,
+  `exec ${REAL.perl} "$@"`,
+  '',
+].join('\n');
+
+/** A cmp that answers 2 (trouble) when one of its files is `file`. */
+const failingCmp = (file) => ['#!/bin/sh', `case "$*" in *${file}*) exit 2 ;; esac`, `exec ${REAL.cmp} "$@"`, ''].join('\n');
+
+// Words that must never reach the log, the summary or an argument of gh: the title the API
+// returns with every item, and what gh prints on a failed call (here with a canary in it, to show
+// that the script never relays gh's own output).
+const TITLE = 'Title canary QWV-TITLE';
+const GH_CANARY = 'QWV-GH-OUTPUT';
+const REASONS = { 200: 'OK', 403: 'Forbidden', 404: 'Not Found', 410: 'Gone', 500: 'Internal Server Error' };
+
 /**
- * Run the script for one event. `body` is the text of the issue, comment or review in the event;
- * `current` is the body a GET returns (by default the same text; null for a JSON null), and
- * `getFails` makes the GET fail. Returns { code, out, calls, args, payload, summary }: calls holds
- * the arguments of every gh call; args and payload are those of the write, null when nothing was written.
+ * One answer of the fake gh. A string or null is a 200 with that body (null: a JSON null);
+ * { status } is a failed call with that HTTP status; { none: true } is a call that got no answer.
  */
-function run({ event = 'issue_comment', body, current = body, getFails = false, authorId = '253313177' }) {
+function answer(spec) {
+  if (spec !== null && typeof spec === 'object' && spec.none) {
+    return { code: 1, head: '', out: '', err: `error connecting to api.github.com ${GH_CANARY}\n` };
+  }
+  const status = spec !== null && typeof spec === 'object' ? spec.status : 200;
+  const head = `HTTP/1.1 ${status} ${REASONS[status] ?? 'Status'}\nContent-Type: application/json; charset=utf-8\r\nX-Github-Request-Id: 0000:1111\r\n\r\n`;
+  if (status >= 200 && status < 300) {
+    const json = spec !== null && typeof spec === 'object' ? spec.json : { id: 1, title: TITLE, body: spec, user: { id: 253313177 } };
+    return { code: 0, head, out: JSON.stringify(json), err: '' };
+  }
+  const message = spec.message ?? `${REASONS[status] ?? 'Error'} ${GH_CANARY}`;
+  return { code: 1, head, out: JSON.stringify({ message, status: String(status) }), err: `gh: ${message} (HTTP ${status})\n` };
+}
+
+/**
+ * Run the script for one event. `reads` are the answers to the GETs in order (the last one repeats;
+ * by default [body]), `write` the answer to the write (by default a 200 that returns the item).
+ * `onPr` runs issue_comment on a pull request instead of an issue. `tools` are stand-ins for other
+ * commands, { name: shell script }, put before the real ones on PATH.
+ * Returns { code, out, calls, reads, writes, args, payload, summary }: calls holds every gh call as
+ * { args, out, err, input }; args and payload are those of the write, null when nothing was written.
+ */
+function run({ event = 'issue_comment', body, reads = [body], write = { status: 200, json: { id: 1, title: TITLE, body: 'written' } }, authorId = '253313177', onPr = false, tools = {} }) {
   const dir = mkdtempSync(join(tmpdir(), 'ai-footer-'));
   try {
     const bin = join(dir, 'bin');
-    mkdirSync(bin);
-    mkdirSync(join(dir, 'calls'));
-    writeFileSync(join(dir, 'current.json'), JSON.stringify({ id: 1, body: current, user: { id: 253313177 } }, null, 2) + '\n');
-    if (getFails) writeFileSync(join(dir, 'get-fails'), '');
+    for (const sub of ['bin', 'calls', 'reads', 'answers', 'looks']) mkdirSync(join(dir, sub));
+    const put = (name, a) => { for (const k of ['code', 'head', 'out', 'err']) writeFileSync(join(dir, 'answers', `${name}.${k}`), String(a[k])); };
+    reads.forEach((spec, i) => put(`read-${i + 1}`, answer(spec)));
+    put('read-last', answer(reads[reads.length - 1]));
+    put('write', answer(write));
     writeFileSync(join(bin, 'gh'), FAKE_GH);
     chmodSync(join(bin, 'gh'), 0o755);
+    for (const [name, text] of Object.entries(tools)) {
+      writeFileSync(join(bin, name), text);
+      chmodSync(join(bin, name), 0o755);
+    }
     const script = join(dir, 'strip.sh');
     writeFileSync(script, SCRIPT);
     const runnerTemp = join(dir, 'tmp');
     mkdirSync(runnerTemp);
     const summary = join(dir, 'summary.md');
+    // Only what the job's env gives the step: ids, the event name, the repository and the URL.
     const env = {
       ...process.env,
       PATH: `${bin}:${process.env.PATH}`,
@@ -78,25 +144,28 @@ function run({ event = 'issue_comment', body, current = body, getFails = false, 
       REPO: 'pacocartones/repo',
       EVENT: event,
       AUTHOR_ID: authorId,
-      ISSUE_BODY: '', COMMENT_BODY: '', REVIEW_BODY: '', PR_BODY: '',
       ISSUE: '7', PR: '', COMMENT_ID: '', REVIEW_ID: '', URL: '',
     };
-    if (event === 'issues') Object.assign(env, { ISSUE_BODY: body, URL: 'https://github.com/pacocartones/repo/issues/7' });
-    if (event === 'pull_request') Object.assign(env, { ISSUE: '', PR: '8', PR_BODY: body, URL: 'https://github.com/pacocartones/repo/pull/8' });
-    if (event === 'issue_comment') Object.assign(env, { ISSUE_BODY: 'the issue itself', COMMENT_BODY: body, COMMENT_ID: '101', URL: 'https://github.com/pacocartones/repo/issues/7#issuecomment-101' });
-    if (event === 'pull_request_review_comment') Object.assign(env, { ISSUE: '', PR: '8', COMMENT_BODY: body, COMMENT_ID: '202', URL: 'https://github.com/pacocartones/repo/pull/8#discussion_r202' });
-    if (event === 'pull_request_review') Object.assign(env, { ISSUE: '', PR: '8', REVIEW_BODY: body, REVIEW_ID: '303', URL: 'https://github.com/pacocartones/repo/pull/8#pullrequestreview-303' });
+    if (event === 'issues') Object.assign(env, { URL: 'https://github.com/pacocartones/repo/issues/7' });
+    if (event === 'pull_request') Object.assign(env, { ISSUE: '', PR: '8', URL: 'https://github.com/pacocartones/repo/pull/8' });
+    if (event === 'issue_comment') Object.assign(env, { COMMENT_ID: '101', URL: 'https://github.com/pacocartones/repo/issues/7#issuecomment-101' });
+    if (event === 'issue_comment' && onPr) Object.assign(env, { ISSUE: '8', URL: 'https://github.com/pacocartones/repo/pull/8#issuecomment-101' });
+    if (event === 'pull_request_review_comment') Object.assign(env, { ISSUE: '', PR: '8', COMMENT_ID: '202', URL: 'https://github.com/pacocartones/repo/pull/8#discussion_r202' });
+    if (event === 'pull_request_review') Object.assign(env, { ISSUE: '', PR: '8', REVIEW_ID: '303', URL: 'https://github.com/pacocartones/repo/pull/8#pullrequestreview-303' });
     const res = spawnSync('bash', ['-e', script], { cwd: dir, encoding: 'utf8', env });
     const read = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8') : null);
-    const stdin = read('stdin');
-    const calls = readdirSync(join(dir, 'calls')).map(Number).sort((a, b) => a - b)
-      .map((n) => read(`calls/${n}`).replace(/\n$/, '').split('\n'));
+    const calls = readdirSync(join(dir, 'calls')).filter((f) => f.endsWith('.args')).map((f) => Number(f.split('.')[0]))
+      .sort((a, b) => a - b)
+      .map((n) => ({ args: read(`calls/${n}.args`).replace(/\n$/, '').split('\n'), out: read(`calls/${n}.out`), err: read(`calls/${n}.err`), input: read(`calls/${n}.input`) }));
+    const writes = calls.filter((c) => c.input !== null);
     return {
       code: res.status,
       out: res.stdout + res.stderr,
       calls,
-      args: calls.find((c) => c.includes('--input')) ?? null,
-      payload: stdin === null ? null : JSON.parse(stdin),
+      reads: calls.filter((c) => c.input === null),
+      writes,
+      args: writes.length ? writes[0].args : null,
+      payload: writes.length ? JSON.parse(writes[0].input) : null,
       summary: read('summary.md'),
     };
   } finally {
@@ -216,19 +285,23 @@ test('the rest of the body is unchanged byte for byte apart from trailing blank 
   assert.equal(cleaned(`${rest}\n\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)`), rest);
 });
 
-test('a body without a footer is not touched', () => {
+test('a body without a footer is not touched: one read, no write', () => {
   const r = run({ body: 'Plain text.\n\n\n' });
   assert.equal(r.code, 0, r.out);
-  assert.equal(r.args, null, 'no API call');
+  assert.equal(r.calls.length, 1, `only the read: ${JSON.stringify(r.calls.map((c) => c.args))}`);
+  assert.equal(r.args, null, 'no write');
   assert.match(r.out, /no AI footer/);
-  assert.equal(run({ body: '' }).args, null, 'an empty body needs no call');
+  assert.equal(r.summary, null, 'no summary line');
+  const empty = run({ body: '' });
+  assert.equal(empty.calls.length, 1, 'an empty body: one read');
+  assert.equal(empty.args, null, 'an empty body: no write');
 });
 
 test('only the maintainer account is edited', () => {
   for (const authorId of ['12345678', '1253313177', '2533131770', '']) {
     const r = run({ body: 'Hi.\n\nGenerated with Claude Code', authorId });
     assert.equal(r.code, 0, r.out);
-    assert.equal(r.args, null, `author id ${JSON.stringify(authorId)}`);
+    assert.deepEqual(r.calls, [], `author id ${JSON.stringify(authorId)}: no API call`);
   }
   assert.notEqual(run({ body: 'Hi.\n\nGenerated with Claude Code' }).args, null, 'the maintainer id is edited');
 });
@@ -254,17 +327,11 @@ test('each event is written back to its own endpoint, with a notice and a summar
   }
 });
 
-test('the event body is read from its own variable, not from another event field', () => {
-  // On issue_comment the issue body is also set; only the comment is edited.
-  const r = run({ event: 'issue_comment', body: 'No footer here.' });
-  assert.equal(r.args, null, r.out);
-});
-
 test('a pull request description is covered: the job runs on pull_request opened and edited by the maintainer', () => {
   assert.match(WORKFLOW, /github\.event_name == 'pull_request' &&\n\s+\(github\.event\.action == 'opened' \|\| github\.event\.action == 'edited'\) &&\n\s+github\.event\.pull_request\.user\.id == 253313177\)/);
-  assert.match(WORKFLOW, /\n {6}PR_BODY: \$\{\{ github\.event\.pull_request\.body \}\}\n/);
   const r = run({ event: 'pull_request', body: 'No footer here.' });
-  assert.equal(r.args, null, r.out);
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(r.calls.map((c) => c.args), [['api', '-i', 'repos/pacocartones/repo/pulls/8']]);
 });
 
 test('the maintainer is matched by numeric account id, not by login', () => {
@@ -278,7 +345,43 @@ test('the maintainer is matched by numeric account id, not by login', () => {
   assert.doesNotMatch(WORKFLOW, /\bAUTHOR\b/);
 });
 
-// The current body: the script strips the text it reads again, not the text carried by the event.
+// The job itself, as on main before the text left env: its name, permissions, input and the four
+// if conditions. A pull request from someone else's fork never starts the job because these
+// conditions require the maintainer's account id; this test shows they are unchanged.
+test('the job, its name, permissions, input and four if conditions are unchanged', () => {
+  const job = [
+    '  strip:',
+    '    name: strip AI footer',
+    '    # The maintainer account by numeric id; a renamed account keeps its id.',
+    '    if: >-',
+    "      (github.event_name == 'pull_request' &&",
+    "        (github.event.action == 'opened' || github.event.action == 'edited') &&",
+    '        github.event.pull_request.user.id == 253313177) ||',
+    "      (github.event_name == 'issues' &&",
+    "        (github.event.action == 'opened' || github.event.action == 'edited') &&",
+    '        github.event.issue.user.id == 253313177) ||',
+    "      ((github.event_name == 'issue_comment' || github.event_name == 'pull_request_review_comment') &&",
+    "        (github.event.action == 'created' || github.event.action == 'edited') &&",
+    '        github.event.comment.user.id == 253313177) ||',
+    "      (github.event_name == 'pull_request_review' &&",
+    "        (github.event.action == 'submitted' || github.event.action == 'edited') &&",
+    '        github.event.review.user.id == 253313177)',
+    "    runs-on: ${{ github.event.repository.private && github.event_name != 'pull_request_target' && fromJSON(inputs.runner) || 'ubuntu-latest' }}",
+    '    timeout-minutes: 3',
+    '    defaults:',
+    '      run:',
+    '        shell: bash',
+    '    permissions:',
+    '      issues: write',
+    '      pull-requests: write',
+  ].join('\n');
+  assert.ok(WORKFLOW.includes(`\njobs:\n${job}\n`), 'the job header is the one of main');
+  assert.match(WORKFLOW, /\non:\n {2}workflow_call:\n {4}inputs:\n {6}runner:\n/);
+  assert.equal((WORKFLOW.match(/^ {6}[\w-]+:\n {8}description:/gm) ?? []).length, 1, 'one input');
+});
+
+// Where each event is read and written. The fake answers every endpoint the same way, so the
+// arguments of each call are what shows that the item itself is read, not its issue or pull request.
 const ENDPOINTS = {
   issues: 'repos/pacocartones/repo/issues/7',
   pull_request: 'repos/pacocartones/repo/pulls/8',
@@ -287,56 +390,248 @@ const ENDPOINTS = {
   pull_request_review: 'repos/pacocartones/repo/pulls/8/reviews/303',
 };
 
-test('the write is made from the current body when it differs from the event body', () => {
-  const r = run({ body: `Old text.\n\n${FOOTER}`, current: `New text, edited after the event.\n\n---\n${FOOTER}\n` });
-  assert.equal(r.code, 0, r.out);
-  assert.deepEqual(r.payload, { body: 'New text, edited after the event.' });
+test('a footer: two reads of the endpoint the write goes to, then one write, for each of the five events', () => {
+  for (const [event, endpoint] of Object.entries(ENDPOINTS)) {
+    const r = run({ event, body: `Text.\n\n${FOOTER}` });
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(r.calls.map((c) => c.args.slice(0, 3)), [['api', '-i', endpoint], ['api', '-i', endpoint], ['api', '-i', '-X']], event);
+    assert.equal(r.calls.length, 3, event);
+    assert.deepEqual(r.calls[0].args, ['api', '-i', endpoint], `${event}: a GET, no -X`);
+    assert.deepEqual(r.calls[1].args, ['api', '-i', endpoint], `${event}: a second GET right before the write`);
+    assert.ok(r.calls[2].args.includes(endpoint) && r.calls[2].args.includes('--input'), `${event}: ${r.calls[2].args}`);
+  }
 });
 
-test('a current body without a footer is not written', () => {
-  for (const current of ['Edited: the footer is gone.', '', null]) {
-    const r = run({ body: `Old text.\n\n${FOOTER}`, current });
+test('no footer: one read and no write, for each of the five events', () => {
+  for (const [event, endpoint] of Object.entries(ENDPOINTS)) {
+    const r = run({ event, body: 'No footer here.' });
     assert.equal(r.code, 0, r.out);
-    assert.equal(r.calls.length, 1, `only the read: ${JSON.stringify(r.calls)}`);
-    assert.equal(r.args, null, 'no write');
-    assert.match(r.out, /current body has no AI footer/);
+    assert.deepEqual(r.calls.map((c) => c.args), [['api', '-i', endpoint]], event);
+    assert.match(r.out, /no AI footer/, event);
+  }
+});
+
+test('comments and reviews read their own endpoint, never the issue or the pull request', () => {
+  const cases = [
+    ['issue_comment', false, 'repos/pacocartones/repo/issues/comments/101'],
+    ['issue_comment', true, 'repos/pacocartones/repo/issues/comments/101'],
+    ['pull_request_review_comment', false, 'repos/pacocartones/repo/pulls/comments/202'],
+    ['pull_request_review', false, 'repos/pacocartones/repo/pulls/8/reviews/303'],
+  ];
+  for (const [event, onPr, endpoint] of cases) {
+    for (const body of ['No footer.', `Text.\n\n${FOOTER}`]) {
+      const r = run({ event, onPr, body });
+      const label = `${event}${onPr ? ' on a pull request' : ''}, ${JSON.stringify(body)}`;
+      assert.equal(r.code, 0, r.out);
+      for (const c of r.calls) {
+        const at = c.args.indexOf(endpoint);
+        assert.ok(at > 0, `${label}: ${c.args}`);
+        assert.ok(!c.args.some((x) => /^repos\/pacocartones\/repo\/(?:issues|pulls)\/[0-9]+$/.test(x)), `${label}: ${c.args}`);
+      }
+    }
+  }
+});
+
+test('the write is made from the second read: a body changed between the reads is stripped and written', () => {
+  const r = run({ reads: [`Old text.\n\n${FOOTER}`, `New text, edited after the event.\n\n---\n${FOOTER}\n`] });
+  assert.equal(r.code, 0, r.out);
+  assert.equal(r.reads.length, 3, 'read, read (changed), read (same): then write');
+  assert.equal(r.writes.length, 1);
+  assert.deepEqual(r.payload, { body: 'New text, edited after the event.' });
+  const twice = run({ reads: [`A.\n\n${FOOTER}`, `B.\n\n${FOOTER}`, `C.\n\n${FOOTER}`, `C.\n\n${FOOTER}`] });
+  assert.equal(twice.code, 0, twice.out);
+  assert.equal(twice.reads.length, 4);
+  assert.deepEqual(twice.payload, { body: 'C.' }, 'changed twice, then stable: the last text is written');
+});
+
+test('a body that lost its footer between the reads is not written', () => {
+  for (const current of ['Edited: the footer is gone.', '', null]) {
+    const r = run({ reads: [`Old text.\n\n${FOOTER}`, current] });
+    assert.equal(r.code, 0, r.out);
+    assert.equal(r.reads.length, 2, JSON.stringify(r.calls.map((c) => c.args)));
+    assert.equal(r.writes.length, 0, 'no write');
+    assert.match(r.out, /no AI footer/);
     assert.equal(r.summary, null, 'no summary line');
   }
 });
 
-test('a failed read fails the job and writes nothing', () => {
-  const r = run({ body: `Text.\n\n${FOOTER}`, getFails: true });
+test('a body that changes at every read fails the job after three tries and writes nothing', () => {
+  const r = run({ reads: ['A', 'B', 'C', 'D', 'E', 'F'].map((t) => `${t}.\n\n${FOOTER}`) });
   assert.notEqual(r.code, 0, r.out);
-  assert.equal(r.calls.length, 1, JSON.stringify(r.calls));
-  assert.equal(r.args, null, 'no write');
-  assert.equal(r.payload, null);
-  assert.match(r.out, /::error::Could not read the current body/);
+  assert.equal(r.reads.length, 4, 'the first read and three more');
+  assert.equal(r.writes.length, 0, 'no write');
+  assert.equal(r.out.match(/::error::/g)?.length, 1, r.out);
+  assert.equal(r.summary, null);
 });
 
-test('the read uses the endpoint the write goes to, for each of the five events', () => {
-  for (const [event, endpoint] of Object.entries(ENDPOINTS)) {
-    const r = run({ event, body: `Text.\n\n${FOOTER}` });
-    assert.equal(r.code, 0, r.out);
-    assert.equal(r.calls.length, 2, `${event}: ${JSON.stringify(r.calls)}`);
-    assert.deepEqual(r.calls[0], ['api', endpoint], `${event}: a GET, no -X`);
-    assert.ok(r.calls[1].includes(endpoint) && r.calls[1].includes('--input'), `${event}: ${r.calls[1]}`);
+const KINDS = { issues: ['issue', '7'], pull_request: ['pull request', '8'], issue_comment: ['comment', '101'], pull_request_review_comment: ['review comment', '202'], pull_request_review: ['review', '303'] };
+
+test('a read that answers 404 or 410: the item is gone, the job is green, nothing written, the kind in the log', () => {
+  for (const [event, [kind, id]] of Object.entries(KINDS)) {
+    for (const status of [404, 410]) {
+      const body = `Text QWV-BODY.\n\n${FOOTER}`;
+      for (const [when, reads] of [['first read', [{ status }]], ['second read', [body, { status }]]]) {
+        const r = run({ event, reads });
+        const label = `${event}, ${status} on the ${when}`;
+        assert.equal(r.code, 0, `${label}: ${r.out}`);
+        assert.equal(r.writes.length, 0, `${label}: no write`);
+        assert.equal(r.reads.length, when === 'first read' ? 1 : 2, label);
+        assert.ok(r.out.includes(`the ${kind} ${id} no longer exists (HTTP ${status}); nothing written`), `${label}: ${r.out}`);
+        assert.doesNotMatch(r.out, /::error::|QWV-|Generated/, label);
+      }
+    }
   }
+});
+
+test('any other failed read fails the job with one ::error:: line and writes nothing', () => {
+  const body = `Text QWV-BODY.\n\n${FOOTER}`;
+  const failures = [{ status: 403 }, { status: 500 }, { none: true },
+    // The status is the one of gh's status line, not words of the answer.
+    { status: 403, message: 'HTTP/1.1 404 Not Found (HTTP 410)' }];
+  for (const fail of failures) {
+    for (const [when, reads] of [['first read', [fail]], ['second read', [body, fail]], ['third read', [body, `Changed.\n\n${FOOTER}`, fail]]]) {
+      const r = run({ reads });
+      const label = `${JSON.stringify(fail)} on the ${when}`;
+      assert.notEqual(r.code, 0, `${label}: ${r.out}`);
+      assert.equal(r.writes.length, 0, `${label}: no write`);
+      assert.equal(r.out.match(/::error::/g)?.length, 1, `${label}: ${r.out}`);
+      assert.match(r.out, fail.none ? /::error::Could not read the comment 101 \(no answer\)/ : /::error::Could not read the comment 101 \(HTTP (?:403|500)\)/, label);
+      assert.doesNotMatch(r.out, /no longer exists/, label);
+    }
+  }
+});
+
+test('a 200 whose answer is not an item fails the job and writes nothing', () => {
+  for (const json of ['not json', [1, 2]]) {
+    const r = run({ reads: [{ status: 200, json }] });
+    assert.notEqual(r.code, 0, r.out);
+    assert.equal(r.writes.length, 0);
+    assert.equal(r.out.match(/::error::/g)?.length, 1, r.out);
+  }
+});
+
+// A condition (`if`, `||`) turns `set -e` off, also inside the function it calls: a tool that fails
+// while the script looks for a footer must stop it, or an empty file would be taken for the new text.
+const WITH_FOOTER = `Text QWV-BODY.\n\n${FOOTER}`;
+const WITHOUT_FOOTER = 'Text QWV-BODY, no footer.';
+for (const [what, tools, reads, readCount] of [
+  ['the first step of strip fails', { perl: failingPerl('first', 1) }, [WITH_FOOTER], 1],
+  ['the first step of strip fails on a body with no footer', { perl: failingPerl('first', 1) }, [WITHOUT_FOOTER], 1],
+  ['only the second step of strip fails', { perl: failingPerl('second', 1) }, [WITH_FOOTER], 1],
+  ['the first step fails after the body changed', { perl: failingPerl('first', 2) }, [`Old.\n\n${FOOTER}`, WITH_FOOTER], 2],
+  ['the second step fails after the body changed', { perl: failingPerl('second', 2) }, [`Old.\n\n${FOOTER}`, WITH_FOOTER], 2],
+  ['cmp cannot compare the body with the stripped one', { cmp: failingCmp('stripped.md') }, [WITH_FOOTER], 1],
+  ['cmp cannot compare a body with no footer with the stripped one', { cmp: failingCmp('stripped.md') }, [WITHOUT_FOOTER], 1],
+  ['cmp cannot compare the two reads', { cmp: failingCmp('again.md') }, [WITH_FOOTER], 2],
+]) {
+  test(`${what}: the job fails with one ::error:: line and writes nothing`, () => {
+    const r = run({ reads, tools });
+    assert.equal(r.writes.length, 0, `no write: ${JSON.stringify(r.payload)}\n${r.out}`);
+    assert.notEqual(r.code, 0, r.out);
+    assert.equal(r.out.match(/::error::/g)?.length, 1, r.out);
+    assert.equal(r.reads.length, readCount, r.out);
+    assert.doesNotMatch(r.out, /::notice::|QWV-|Generated/);
+    assert.equal(r.summary, null, 'no summary line');
+  });
+}
+
+test('the stand-ins for perl and cmp pass the other calls on', () => {
+  for (const tools of [{ perl: failingPerl('first', 9) }, { cmp: failingCmp('no-such-file') }]) {
+    const r = run({ reads: [WITH_FOOTER], tools });
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(r.payload, { body: 'Text QWV-BODY.' });
+  }
+});
+
+test('a failed write fails the job, whatever its status, with one ::error:: line', () => {
+  for (const write of [{ status: 404 }, { status: 410 }, { status: 403 }, { status: 500 }, { none: true }]) {
+    const r = run({ body: `Text QWV-BODY.\n\n${FOOTER}`, write });
+    assert.notEqual(r.code, 0, `${JSON.stringify(write)}: ${r.out}`);
+    assert.equal(r.writes.length, 1, 'one write, not retried');
+    assert.equal(r.out.match(/::error::/g)?.length, 1, r.out);
+    assert.match(r.out, /::error::Could not write the comment 101/);
+    assert.doesNotMatch(r.out, /::notice::|QWV-|Generated/);
+    assert.equal(r.summary, null, 'no summary line');
+  }
+});
+
+test('a pull request from a fork of the maintainer: the read works, the write answers 403, the job fails and nothing else is written', () => {
+  // On a pull request from a fork the token is read-only: GET works, PATCH or PUT answers 403.
+  for (const event of ['pull_request', 'pull_request_review', 'pull_request_review_comment', 'issue_comment']) {
+    const r = run({ event, onPr: true, body: `Fork change QWV-BODY "quoted".\n\n${FOOTER}`, write: { status: 403, message: `Resource not accessible by integration ${GH_CANARY}` } });
+    assert.notEqual(r.code, 0, r.out);
+    assert.equal(r.reads.length, 2, event);
+    assert.equal(r.writes.length, 1, `${event}: one write, and no other`);
+    assert.equal(r.out.match(/::error::/g)?.length, 1, r.out);
+    assert.match(r.out, /::error::Could not write the .* \(HTTP 403\)\./, event);
+    assert.doesNotMatch(r.out, /QWV-|Generated|Claude Code/, event);
+  }
+});
+
+// No text of an item reaches the log, the summary or an argument of gh, whatever happens.
+const TEXTS = {
+  'only a footer': FOOTER,
+  'text and a footer': `Release notes QWV-BODY-1.\n\n---\n${FOOTER}\n`,
+  'CRLF, emoji and quotes': `Line "QWV-BODY-2" with 'single' and \`back\` quotes 🤖✅\r\n$(echo QWV-BODY-3) %s \\n\r\n\r\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\r\n`,
+  'no footer': 'Plain QWV-BODY-4 "text" 🤖\r\n',
+};
+const SCENARIOS = {
+  'written': (b) => ({ reads: [b] }),
+  'changed between reads': (b) => ({ reads: [b, `Changed QWV-BODY-5.\n\n${FOOTER}`] }),
+  'changing at every read': (b) => ({ reads: [b, `QWV-A.\n\n${FOOTER}`, `QWV-B.\n\n${FOOTER}`, `QWV-C.\n\n${FOOTER}`, `QWV-D.\n\n${FOOTER}`] }),
+  'first read 404': () => ({ reads: [{ status: 404 }] }),
+  'second read 410': (b) => ({ reads: [b, { status: 410 }] }),
+  'first read 403': () => ({ reads: [{ status: 403 }] }),
+  'second read 500': (b) => ({ reads: [b, { status: 500 }] }),
+  'second read no answer': (b) => ({ reads: [b, { none: true }] }),
+  'write 403': (b) => ({ reads: [b], write: { status: 403 } }),
+  'write 404': (b) => ({ reads: [b], write: { status: 404 } }),
+};
+const LEAK = /QWV-|Generated|Claude Code|claude\.(?:ai|com)|🤖|✅/i;
+
+test('no text of an item reaches the log, the summary or the arguments of gh, for every event, text and outcome', () => {
+  for (const event of Object.keys(KINDS)) {
+    for (const [textName, text] of Object.entries(TEXTS)) {
+      for (const [scenario, make] of Object.entries(SCENARIOS)) {
+        const r = run({ event, ...make(text) });
+        const label = `${event}, ${textName}, ${scenario}`;
+        assert.doesNotMatch(r.out, LEAK, `${label}: log ${r.out}`);
+        assert.doesNotMatch(r.summary ?? '', LEAK, `${label}: summary ${r.summary}`);
+        for (const c of r.calls) assert.doesNotMatch(c.args.join('\n'), LEAK, `${label}: arguments ${c.args}`);
+        assert.ok(r.calls.length > 0, `${label}: the text is read`);
+      }
+    }
+  }
+});
+
+test('the workflow passes no text to the job: no body or title in an expression or in env', () => {
+  assert.doesNotMatch(WORKFLOW, /\$\{\{[^}]*\.(?:body|title)\b[^}]*\}\}/, 'no ${{ … .body }} or ${{ … .title }}');
+  assert.doesNotMatch(WORKFLOW, /\$\{\{[^}]*(?:toJSON|\[\s*['"](?:body|title)['"]\s*\])[^}]*\}\}/i, 'no toJSON or bracket form');
+  assert.doesNotMatch(WORKFLOW, /\b(?:ISSUE|COMMENT|REVIEW|PR)_BODY\b/, 'the four body variables are gone');
+  const env = WORKFLOW.match(/\n {4}env:\n((?: {6}.*\n)+)/)[1].split('\n').filter(Boolean).map((l) => l.trim().split(':')[0]);
+  assert.deepEqual(env, ['GH_TOKEN', 'REPO', 'EVENT', 'AUTHOR_ID', 'ISSUE', 'PR', 'COMMENT_ID', 'REVIEW_ID', 'URL'], 'ids, the event, the repository and the URL only');
+  assert.doesNotMatch(SCRIPT, /GITHUB_EVENT_PATH/, 'not from the event file either');
+});
+
+test('gh output is never shown: every gh call sends stdout and stderr to a file', () => {
+  const calls = SCRIPT.split('\n').filter((l) => /\bgh api\b/.test(l));
+  assert.ok(calls.length >= 2, calls.join('\n'));
+  for (const l of calls) assert.match(l, /gh api -i .*> "\$RUNNER_TEMP\/[\w.]+" 2> "\$RUNNER_TEMP\/[\w.]+"/, l);
+});
+
+test('a body that looks like an HTTP status line is read and stripped as text', () => {
+  assert.equal(cleaned(`HTTP/1.1 404 Not Found\n(HTTP 410)\n\n${FOOTER}`), 'HTTP/1.1 404 Not Found\n(HTTP 410)');
 });
 
 test('the current body is kept byte for byte: CRLF, no added newline', () => {
   // jq -j writes the string as it is; jq -r would add a newline (trimmed at the end anyway, so say it here).
-  assert.match(SCRIPT, /\njq -j '\.body \/\/ ""' "\$RUNNER_TEMP\/current\.json" > "\$RUNNER_TEMP\/body\.md"\n/);
-  assert.equal(cleaned('x\n\nGenerated with Claude Code', { current: `Line one.\r\nLine two \t\r\n\r\n---\r\n${FOOTER}\r\n` }), 'Line one.\r\nLine two \t');
-  assert.equal(cleaned('x\n\nGenerated with Claude Code', { current: `Kept\twith no final newline\n${FOOTER}\nTail` }), 'Kept\twith no final newline\nTail');
-  assert.equal(cleaned('x\n\nGenerated with Claude Code', { current: `Résumé ✅\t\n${FOOTER}\nTail  ` }), 'Résumé ✅\t\nTail  ', 'tabs, trailing spaces, non-ASCII');
-});
-
-test('no footer in the event body makes no API call at all, whatever the current body', () => {
-  for (const event of Object.keys(ENDPOINTS)) {
-    const r = run({ event, body: 'No footer here.', current: `Has one now.\n\n${FOOTER}` });
-    assert.equal(r.code, 0, r.out);
-    assert.deepEqual(r.calls, [], event);
-  }
+  assert.match(SCRIPT, /jq -j '\.body \/\/ ""' "\$RUNNER_TEMP\/read\.json" > "\$1"/);
+  assert.equal(cleaned(`Line one.\r\nLine two \t\r\n\r\n---\r\n${FOOTER}\r\n`), 'Line one.\r\nLine two \t');
+  assert.equal(cleaned(`Kept\twith no final newline\n${FOOTER}\nTail`), 'Kept\twith no final newline\nTail');
+  assert.equal(cleaned(`Résumé ✅\t\n${FOOTER}\nTail  `), 'Résumé ✅\t\nTail  ', 'tabs, trailing spaces, non-ASCII');
+  // Two reads that differ only by a final newline are not the same body.
+  const r = run({ reads: [`Same.\n\n${FOOTER}`, `Same.\n\n${FOOTER}\n`] });
+  assert.equal(r.reads.length, 3, 'a final newline counts as a change');
 });
 
 // Stacked footers.
