@@ -113,7 +113,7 @@ function answer(spec) {
  * Returns { code, out, calls, reads, writes, args, payload, summary }: calls holds every gh call as
  * { args, out, err, input }; args and payload are those of the write, null when nothing was written.
  */
-function run({ event = 'issue_comment', body, reads = [body], write = { status: 200, json: { id: 1, title: TITLE, body: 'written' } }, authorId = '253313177', onPr = false, tools = {} }) {
+function run({ event = 'issue_comment', body, reads = [body], write = { status: 200, json: { id: 1, title: TITLE, body: 'written' } }, authorId = '253313177', maintainerId = '253313177', onPr = false, tools = {} }) {
   const dir = mkdtempSync(join(tmpdir(), 'ai-footer-'));
   try {
     const bin = join(dir, 'bin');
@@ -144,6 +144,7 @@ function run({ event = 'issue_comment', body, reads = [body], write = { status: 
       REPO: 'pacocartones/repo',
       EVENT: event,
       AUTHOR_ID: authorId,
+      MAINTAINER_ID: maintainerId,
       ISSUE: '7', PR: '', COMMENT_ID: '', REVIEW_ID: '', URL: '',
     };
     if (event === 'issues') Object.assign(env, { URL: 'https://github.com/pacocartones/repo/issues/7' });
@@ -306,6 +307,32 @@ test('only the maintainer account is edited', () => {
   assert.notEqual(run({ body: 'Hi.\n\nGenerated with Claude Code' }).args, null, 'the maintainer id is edited');
 });
 
+test('another maintainer-id: its account is edited, the default account is not', () => {
+  const body = 'Hi.\n\nGenerated with Claude Code';
+  const other = run({ body, authorId: '42', maintainerId: '42' });
+  assert.equal(other.code, 0, other.out);
+  assert.deepEqual(other.payload, { body: 'Hi.' }, 'author 42 is edited');
+  const paco = run({ body, authorId: '253313177', maintainerId: '42' });
+  assert.equal(paco.code, 0, paco.out);
+  assert.deepEqual(paco.calls, [], 'author 253313177: no API call');
+  assert.match(paco.out, /not written by the maintainer account/);
+});
+
+test('an empty maintainer-id edits nobody and makes no API call', () => {
+  for (const authorId of ['253313177', '42', '']) {
+    const r = run({ body: 'Hi.\n\nGenerated with Claude Code', authorId, maintainerId: '' });
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(r.calls, [], `author id ${JSON.stringify(authorId)}: no API call`);
+    assert.match(r.out, /not written by the maintainer account/);
+  }
+});
+
+test('the maintainer-id input defaults to 253313177 and reaches the script only through env', () => {
+  assert.match(WORKFLOW, /\n {6}maintainer-id:\n(?: {8}.*\n)*? {8}type: string\n(?: {8}.*\n)*? {8}default: '253313177'\n/);
+  assert.match(WORKFLOW, /\n {6}AUTHOR_ID: .*\n {6}MAINTAINER_ID: \$\{\{ inputs\.maintainer-id \}\}\n/);
+  assert.equal((WORKFLOW.match(/inputs\.maintainer-id/g) ?? []).length, 5, 'the four conditions and the env line');
+});
+
 test('each event is written back to its own endpoint, with a notice and a summary line', () => {
   const cases = {
     issues: ['repos/pacocartones/repo/issues/7', '7', 'https://github.com/pacocartones/repo/issues/7'],
@@ -328,7 +355,7 @@ test('each event is written back to its own endpoint, with a notice and a summar
 });
 
 test('a pull request description is covered: the job runs on pull_request opened and edited by the maintainer', () => {
-  assert.match(WORKFLOW, /github\.event_name == 'pull_request' &&\n\s+\(github\.event\.action == 'opened' \|\| github\.event\.action == 'edited'\) &&\n\s+github\.event\.pull_request\.user\.id == 253313177\)/);
+  assert.match(WORKFLOW, /github\.event_name == 'pull_request' &&\n\s+\(github\.event\.action == 'opened' \|\| github\.event\.action == 'edited'\) &&\n\s+github\.event\.pull_request\.user\.id == inputs\.maintainer-id\)/);
   const r = run({ event: 'pull_request', body: 'No footer here.' });
   assert.equal(r.code, 0, r.out);
   assert.deepEqual(r.calls.map((c) => c.args), [['api', '-i', 'repos/pacocartones/repo/pulls/8']]);
@@ -336,11 +363,13 @@ test('a pull request description is covered: the job runs on pull_request opened
 
 test('the maintainer is matched by numeric account id, not by login', () => {
   for (const field of ['pull_request', 'issue', 'comment', 'review']) {
-    assert.match(WORKFLOW, new RegExp(`\\n\\s+github\\.event\\.${field}\\.user\\.id == 253313177\\)`), field);
+    assert.match(WORKFLOW, new RegExp(`\\n\\s+github\\.event\\.${field}\\.user\\.id == inputs\\.maintainer-id\\)`), field);
   }
-  assert.equal(WORKFLOW.match(/user\.id == 253313177\)/g).length, 4, 'four conditions');
+  assert.equal((WORKFLOW.match(/user\.id == inputs\.maintainer-id\)/g) ?? []).length, 4, 'four conditions');
+  assert.doesNotMatch(WORKFLOW, /user\.id == 253313177/, 'no condition keeps the literal id');
   assert.match(WORKFLOW, /\n {6}AUTHOR_ID: \$\{\{ github\.event\.review\.user\.id \|\| github\.event\.comment\.user\.id \|\| github\.event\.pull_request\.user\.id \|\| github\.event\.issue\.user\.id \}\}\n/);
-  assert.match(SCRIPT, /if \[ "\$AUTHOR_ID" != "253313177" \]; then/);
+  assert.match(SCRIPT, /\n\s*if \[ -z "\$MAINTAINER_ID" \] \|\| \[ "\$AUTHOR_ID" != "\$MAINTAINER_ID" \]; then\n/);
+  assert.doesNotMatch(SCRIPT, /253313177/, 'no script line keeps the literal id');
   assert.doesNotMatch(WORKFLOW, /user\.login/);
   assert.doesNotMatch(WORKFLOW, /\bAUTHOR\b/);
 });
@@ -356,16 +385,16 @@ test('the job, its name, permissions, input and four if conditions are unchanged
     '    if: >-',
     "      (github.event_name == 'pull_request' &&",
     "        (github.event.action == 'opened' || github.event.action == 'edited') &&",
-    '        github.event.pull_request.user.id == 253313177) ||',
+    '        github.event.pull_request.user.id == inputs.maintainer-id) ||',
     "      (github.event_name == 'issues' &&",
     "        (github.event.action == 'opened' || github.event.action == 'edited') &&",
-    '        github.event.issue.user.id == 253313177) ||',
+    '        github.event.issue.user.id == inputs.maintainer-id) ||',
     "      ((github.event_name == 'issue_comment' || github.event_name == 'pull_request_review_comment') &&",
     "        (github.event.action == 'created' || github.event.action == 'edited') &&",
-    '        github.event.comment.user.id == 253313177) ||',
+    '        github.event.comment.user.id == inputs.maintainer-id) ||',
     "      (github.event_name == 'pull_request_review' &&",
     "        (github.event.action == 'submitted' || github.event.action == 'edited') &&",
-    '        github.event.review.user.id == 253313177)',
+    '        github.event.review.user.id == inputs.maintainer-id)',
     "    runs-on: ${{ github.event.repository.private && github.event_name != 'pull_request_target' && fromJSON(inputs.runner) || 'ubuntu-latest' }}",
     '    timeout-minutes: 3',
     '    defaults:',
@@ -376,8 +405,8 @@ test('the job, its name, permissions, input and four if conditions are unchanged
     '      pull-requests: write',
   ].join('\n');
   assert.ok(WORKFLOW.includes(`\njobs:\n${job}\n`), 'the job header is the one of main');
-  assert.match(WORKFLOW, /\non:\n {2}workflow_call:\n {4}inputs:\n {6}runner:\n/);
-  assert.equal((WORKFLOW.match(/^ {6}[\w-]+:\n {8}description:/gm) ?? []).length, 1, 'one input');
+  assert.match(WORKFLOW, /\non:\n {2}workflow_call:\n {4}inputs:\n {6}maintainer-id:\n(?: {8}.*\n)+ {6}runner:\n/);
+  assert.equal((WORKFLOW.match(/^ {6}[\w-]+:\n {8}description:/gm) ?? []).length, 2, 'two inputs: maintainer-id and runner');
 });
 
 // Where each event is read and written. The fake answers every endpoint the same way, so the
@@ -609,7 +638,7 @@ test('the workflow passes no text to the job: no body or title in an expression 
   assert.doesNotMatch(WORKFLOW, /\$\{\{[^}]*(?:toJSON|\[\s*['"](?:body|title)['"]\s*\])[^}]*\}\}/i, 'no toJSON or bracket form');
   assert.doesNotMatch(WORKFLOW, /\b(?:ISSUE|COMMENT|REVIEW|PR)_BODY\b/, 'the four body variables are gone');
   const env = WORKFLOW.match(/\n {4}env:\n((?: {6}.*\n)+)/)[1].split('\n').filter(Boolean).map((l) => l.trim().split(':')[0]);
-  assert.deepEqual(env, ['GH_TOKEN', 'REPO', 'EVENT', 'AUTHOR_ID', 'ISSUE', 'PR', 'COMMENT_ID', 'REVIEW_ID', 'URL'], 'ids, the event, the repository and the URL only');
+  assert.deepEqual(env, ['GH_TOKEN', 'REPO', 'EVENT', 'AUTHOR_ID', 'MAINTAINER_ID', 'ISSUE', 'PR', 'COMMENT_ID', 'REVIEW_ID', 'URL'], 'ids, the event, the repository and the URL only');
   assert.doesNotMatch(SCRIPT, /GITHUB_EVENT_PATH/, 'not from the event file either');
 });
 
