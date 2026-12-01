@@ -214,7 +214,7 @@ jobs:
     permissions:
       issues: write
       pull-requests: write
-    uses: pacocartones/.github/.github/workflows/ai-footer-strip.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/ai-footer-strip.yml@<sha> # main 2026-11-30
 ```
 
 ### not-blocked
@@ -233,7 +233,7 @@ permissions: {}
 jobs:
   not-blocked:
     permissions: {}
-    uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # main 2026-11-30
 ```
 
 ### Runner input
