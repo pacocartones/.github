@@ -34,7 +34,7 @@ Notes:
 
 Each workflow runs on `workflow_call` only, grants nothing at the top (`permissions: {}`), declares the narrowest permissions per job, pins every action by full commit SHA, checks out with `persist-credentials: false`, and needs no secrets. A called workflow can never get more permissions than the calling job grants, so each example below grants exactly what the workflow needs.
 
-In the examples, replace `<sha>` with a full commit SHA of this repository (see [Pinning by SHA](#pinning-by-sha)). A check's name is `<caller job> / <job name>`: the caller's job `name` (its id, when it has none), then the name of the job in the reusable workflow, for example `commit-policy / Commit policy`.
+In the examples, replace `<sha>` with the full commit SHA of a release tag of this repository (see [Pinning by SHA](#pinning-by-sha)). A check's name is `<caller job> / <job name>`: the caller's job `name` (its id, when it has none), then the name of the job in the reusable workflow, for example `commit-policy / Commit policy`.
 
 `verify`, `commit-policy`, `ai-footer-strip`, `not-blocked` and `release-reason` also take a `runner` input, for private repositories only: see [Runner input](#runner-input).
 
@@ -64,7 +64,7 @@ jobs:
   verify:
     permissions:
       contents: read
-    uses: pacocartones/.github/.github/workflows/verify.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/verify.yml@<sha> # vX.Y.Z
     with:
       extra-commands: |
         npm run lint
@@ -109,7 +109,7 @@ jobs:
   commit-policy:
     permissions:
       contents: read
-    uses: pacocartones/.github/.github/workflows/commit-policy.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/commit-policy.yml@<sha> # vX.Y.Z
 ```
 
 The `uses:` line lives in the pull request's own tree, so a pull request could point it elsewhere. Make the check required in branch protection and review changes to workflow files.
@@ -140,7 +140,7 @@ jobs:
       security-events: write
       actions: read
       contents: read
-    uses: pacocartones/.github/.github/workflows/codeql.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/codeql.yml@<sha> # vX.Y.Z
 ```
 
 For several languages, add `strategy: { matrix: { language: [javascript-typescript, actions] } }` to the job and pass `with: { language: '${{ matrix.language }}' }`.
@@ -186,7 +186,7 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
-    uses: pacocartones/.github/.github/workflows/labels-sync.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/labels-sync.yml@<sha> # vX.Y.Z
     with:
       prune: ${{ inputs.prune }}
 ```
@@ -230,7 +230,7 @@ jobs:
     permissions:
       issues: write
       pull-requests: write
-    uses: pacocartones/.github/.github/workflows/ai-footer-strip.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/ai-footer-strip.yml@<sha> # vX.Y.Z
 ```
 
 ### not-blocked
@@ -249,7 +249,7 @@ permissions: {}
 jobs:
   not-blocked:
     permissions: {}
-    uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # vX.Y.Z
 ```
 
 ### release-reason
@@ -283,7 +283,7 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
-    uses: pacocartones/.github/.github/workflows/release-reason.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/release-reason.yml@<sha> # vX.Y.Z
     with:
       version-file: package.json
 ```
@@ -312,13 +312,24 @@ Without the variable, or without the input, it keeps `ubuntu-latest`. In a `sche
 
 ## Pinning by SHA
 
-Pin each reusable workflow to a full 40-character commit SHA of this repository, with the branch and date as a comment. A SHA cannot move, so a later change here (or a compromised branch) never reaches a caller until the caller updates the pin on purpose.
+Pin each reusable workflow to the full 40-character commit SHA of a release tag, with the tag as a comment. A SHA cannot move, so a later change here (or a compromised tag or branch) never reaches a caller until the caller updates the pin on purpose.
 
 ```bash
-git ls-remote https://github.com/pacocartones/.github refs/heads/main
+git ls-remote --tags https://github.com/pacocartones/.github
 ```
 
-Copy the SHA it prints into `uses: pacocartones/.github/.github/workflows/<file>.yml@<sha> # main YYYY-MM-DD`. To take a change, update the SHA in a pull request and let CI run on it. `@main` also works but runs whatever is on `main` at the time, so use it only where that is wanted.
+The line that ends in `vX.Y.Z^{}` gives the commit of that tag. Write `uses: pacocartones/.github/.github/workflows/<file>.yml@<sha> # vX.Y.Z`.
+
+Dependabot proposes newer tags when the caller's `.github/dependabot.yml` has a `github-actions` entry. Group them so that all the pins move in one pull request:
+
+```yaml
+    groups:
+      shared-workflows:
+        patterns:
+          - "pacocartones/.github*"
+```
+
+Review that pull request like any other change: read the tag messages and the diff between the two tags. `@main` also works but runs whatever is on `main` at the time, so use it only where that is wanted.
 
 ## Security rules
 
@@ -335,7 +346,15 @@ Copy the SHA it prints into `uses: pacocartones/.github/.github/workflows/<file>
 
 ## Releases
 
-This repository has no releases, tags or CHANGELOG: callers pin its reusable workflows by full commit SHA (see [Pinning by SHA](#pinning-by-sha)). Maintainers and governance: [MAINTAINERS.md](MAINTAINERS.md), [GOVERNANCE.md](GOVERNANCE.md).
+Releases are annotated tags `vX.Y.Z` on `main`. A maintainer tags each merge that changes what a caller runs or copies: a reusable workflow, `labels.tsv`, `scorecard.yml` or `actionlint.yaml`. There are no GitHub releases and no CHANGELOG: the tag message lists the pull requests it contains. Tags never move and are never deleted.
+
+- **Major** (`v2.0.0`): a caller has to change to keep working as before: an input is removed or renamed, a default or a check name changes, the caller must grant a new permission or trigger, a workflow is removed, or a new rule can fail a caller that passed before.
+- **Minor** (`v1.1.0`): something new a caller can use without changing anything: a new workflow, or a new input that is off by default.
+- **Patch** (`v1.0.1`): a fix that keeps the inputs, defaults, check names and permissions.
+
+Merges that only change docs, tests or this repository's own workflows get no tag.
+
+Maintainers and governance: [MAINTAINERS.md](MAINTAINERS.md), [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Developing this repository
 
