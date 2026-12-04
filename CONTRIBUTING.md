@@ -15,11 +15,11 @@ Thank you for taking the time to help. This guide applies to every repository of
 
 ## Your First Contribution
 
-Issues labelled `good first issue` are small and scoped for people new to the project; they are kept for humans, not agents. `help wanted` issues are larger. Comment on the issue before you start and wait for the maintainer to confirm, so two people do not do the same work.
+Issues labelled `good first issue` are small and scoped for people new to the project; they are kept for humans, not agents. `help wanted` issues are larger. Before you start, claim the issue so two people do not do the same work: comment that you would like to take it and wait for a maintainer to assign you, or, where the repository's own CONTRIBUTING says it uses the `/take` bot, comment `/take` (and `/release` to hand it back). Hold at most two assigned issues at a time. If you stop, say so in the issue; that is completely fine. An assigned issue with no activity for two weeks may be offered to someone else after a ping.
 
 ## Getting Started
 
-1. Fork the repository and create a branch from the latest `main`, named `type/short-description` (for example `fix/login-timeout`).
+1. Fork the repository and create a branch from the latest `main`. Name it as you like; `type/short-description` (for example `fix/login-timeout`) is a good habit. Branch-name rules apply only to the maintainers' own branches.
 2. Make the change. If it changes behaviour, add a test that fails without it.
 3. Run the checks the repository's README or CI workflows (`.github/workflows/`) list.
 4. Write commit messages in [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) form (`fix: stop retrying on 404`). Give the pull request a title in the same form; with a squash merge it becomes the commit. We adjust it when needed, so a contributor is never blocked by it.
@@ -35,11 +35,11 @@ For any other bug, open an issue with the **Bug report** form: the version, what
 
 ## How to Suggest a Feature or Enhancement
 
-Open an issue with the **Feature request** form. Describe the problem first, then the solution you have in mind. The maintainer decides the scope, as [GOVERNANCE.md](GOVERNANCE.md) says.
+Open an issue with the **Feature request** form. Describe the problem first, then the solution you have in mind. The maintainers decide the scope, as [GOVERNANCE.md](GOVERNANCE.md) says.
 
 ## Code Review Process
 
-We aim to give a first response to every pull request within 3 business days, best effort. That is a target, not a promise. How changes are checked and reviewed is in [AI_POLICY.md](AI_POLICY.md).
+We aim to answer new issues, pull requests and claim requests within 3 business days, best effort. A real answer is a review, a question or an assignment, not an acknowledgement. That is a target, not a promise. How changes are checked and reviewed is in [AI_POLICY.md](AI_POLICY.md).
 
 ## Community
 
