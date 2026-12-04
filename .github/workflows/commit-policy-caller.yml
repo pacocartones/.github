@@ -19,3 +19,9 @@ jobs:
     permissions:
       contents: read
     uses: ./.github/workflows/commit-policy.yml
+    with:
+      # The second maintainer's verified commit identity (GitHub noreply), so their commits are checked as maintainer commits.
+      extra-identities: |
+        Leon Marcos <261010486+LeonMAG@users.noreply.github.com>
+      # The reusable's default, plus the second maintainer's login and its noreply without the account number.
+      maintainer-patterns: '^(maintainer|agent:.*)$|@hq\.local$|^leonmag$|(^|\+)leonmag@users\.noreply\.github\.com$'
