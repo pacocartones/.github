@@ -13,9 +13,7 @@ name: Release reason
 #   4. (a) the new version is a patch of the latest release tag <tag-prefix>vX.Y.Z;
 #      (b) nothing but this pull request is open in the milestone, and at least one other item
 #          in it is closed;
-#      (c) the latest release tag is at least 30 UTC days old;
-#   5. under (b) or (c), a new minor or major version comes at least 7 UTC days after the latest
-#      release tag that raised the minor or major version (or there is none).
+#      (c) the latest release tag is at least 30 UTC days old.
 # "Release tag" means <tag-prefix>vX.Y.Z exactly: no pre-release tag, no moving major tag such
 # as v1; the latest is the highest by version. A tag's date is the tagger date of an annotated
 # tag, or the committer date of a lightweight one; a GitHub Release's date is never read.
@@ -261,8 +259,7 @@ jobs:
               jq -c '.[]' "$tmp/refs-$page" >> "$tmp/refs"
               [ "$(jq 'length' "$tmp/refs-$page")" -ge 100 ] || break
             done
-            # The latest release tag by version, and the latest one that raised the minor or major
-            # version (the lowest patch of the highest major.minor), as "name sha type major minor patch".
+            # The latest release tag by version, as "name sha type major minor patch".
             jq -rs --arg p "refs/tags/${TAG_PREFIX}v" '
               [.[] | select(.ref | startswith($p))
                 | (.ref | ltrimstr($p)) as $v
@@ -270,11 +267,10 @@ jobs:
                 | { name: (.ref | ltrimstr("refs/tags/")), sha: .object.sha, type: .object.type,
                     v: ($v | split(".") | map(tonumber)) }]
               | sort_by(.v)
-              | if length == 0 then "-", "-" else
-                  (last | "\(.name) \(.sha) \(.type) \(.v | join(" "))"),
-                  (last.v[0:2] as $mm | map(select(.v[0:2] == $mm)) | first | "\(.name) \(.sha) \(.type) \(.v | join(" "))")
+              | if length == 0 then "-" else
+                  (last | "\(.name) \(.sha) \(.type) \(.v | join(" "))")
                 end' "$tmp/refs" > "$tmp/release-tags"
-            { read -r latest latest_sha latest_type lma lmi lpa; read -r raiser raiser_sha raiser_type _; } < "$tmp/release-tags"
+            read -r latest latest_sha latest_type lma lmi lpa < "$tmp/release-tags"
             # The UTC day of a tag into $day: tagger date if annotated, committer date if lightweight.
             tag_day() {
               local name=$1 sha=$2 type=$3 when
@@ -318,22 +314,6 @@ jobs:
                   fi
                 fi ;;
             esac
-            # 5. A new minor or major version under (b) or (c): 7 days after the last one.
-            if [ "$reason" != a ]; then
-              up=1
-              if [ "$latest" != - ]; then
-                c=$(num_cmp "$nma" "$lma")
-                [ "$c" = 0 ] && c=$(num_cmp "$nmi" "$lmi")
-                [ "$c" = 1 ] || up=0
-              fi
-              if [ "$up" = 1 ] && [ "$raiser" != - ]; then
-                tag_day "$raiser" "$raiser_sha" "$raiser_type"
-                raiser_day=$day
-                if [ $((today - raiser_day)) -lt 7 ]; then
-                  errors+=("A new minor or major version under reason ($reason) comes at least 7 days after the latest release tag that raised the minor or major version: $raiser is $((today - raiser_day)) UTC days old ($(day_name "$raiser_day")). Wait until $(day_name $((raiser_day + 7))).")
-                fi
-              fi
-            fi
           fi
 
           if [ "${#errors[@]}" -gt 0 ]; then

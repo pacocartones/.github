@@ -262,10 +262,9 @@ It fails, saying what is missing, unless:
 - its description has exactly one line `Release reason: (a)`, `(b)` or `(c)`: (a) a fix users rely on or a security fix, (b) a complete milestone, (c) 30 days without a release;
 - under (a), the new version is a patch;
 - under (b), nothing but this pull request is open in the milestone, and at least one other item in it is closed;
-- under (c), the latest `vX.Y.Z` release tag (no pre-release, no moving major tag such as `v1`) is at least 30 days old;
-- a new minor or major version, except under (a), comes at least 7 days, counted in UTC days from the tag date, after the latest release tag that raised the minor or major version.
+- under (c), the latest `vX.Y.Z` release tag (no pre-release, no moving major tag such as `v1`) is at least 30 days old.
 
-A pre-release version (`X.Y.Z-rc.N`) needs only the milestone and the reason line, and does not count as the latest release for the last two rules.
+A pre-release version (`X.Y.Z-rc.N`) needs only the milestone and the reason line, and does not count as the latest release for the last rule.
 
 Inputs: `version-file` (required, for example `package.json`), `version-path` (a `jq` path, default `.version`), `tag-prefix` (default empty) and [`runner`](#runner-input). No checkout: it reads the version file at the two commits, the milestone and the tags through the API on every run, so a new run or an edit of the pull request picks up a milestone that changed. Its check name in the caller is `<job id> / Release reason`.
 

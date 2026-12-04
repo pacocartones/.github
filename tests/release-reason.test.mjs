@@ -336,41 +336,15 @@ test('(c): the date of a GitHub Release is never read', () => {
   assert.ok(!r.endpoints.some((e) => /releases/.test(e)));
 });
 
-// Rule 5: 7 days after the latest minor or major.
+// No wait between minor or major releases: a minor or major version needs only rules 1, 2 and 4.
 
-const MINOR = { head: '1.3.0', milestone: { title: 'v1.3.0', open: 1, closed: 0 }, reason: '(c)' };
-
-test('a minor bump 6 days after the last minor fails, 7 days passes: lightweight tag (commit date)', () => {
-  const b = { ...MINOR, reason: '(b)', milestone: { title: 'v1.3.0', open: 1, closed: 4 } };
-  fails(run({ ...b, tags: [tag('v1.1.0', 80), tag('v1.2.0', 6)] }), /7 days.*v1\.2\.0/);
-  passes(run({ ...b, tags: [tag('v1.1.0', 80), tag('v1.2.0', 7)] }));
-  // Under (c) too: v1.2.1 is the latest release, 31 days old, and v1.2.0 raised the minor.
-  fails(run({ ...MINOR, tags: [tag('v1.2.0', 6), tag('v1.2.1', 31)] }), /7 days.*v1\.2\.0/);
-  passes(run({ ...MINOR, tags: [tag('v1.2.0', 40), tag('v1.2.1', 31)] }));
+test('a minor version under (b) one UTC day after the tag that raised the last minor passes', () => {
+  passes(run({ head: '1.3.0', reason: '(b)', milestone: { title: 'v1.3.0', open: 1, closed: 4 }, tags: [tag('v1.1.0', 80), tag('v1.2.0', 1)] }));
 });
 
-test('a minor bump 6 days after the last minor fails, 7 days passes: annotated tag (tagger date)', () => {
-  fails(run({ ...MINOR, reason: '(b)', milestone: { title: 'v1.3.0', open: 1, closed: 4 }, tags: [tag('v1.2.0', 6, true)] }), /7 days.*v1\.2\.0/);
-  passes(run({ ...MINOR, reason: '(b)', milestone: { title: 'v1.3.0', open: 1, closed: 4 }, tags: [tag('v1.2.0', 7, true)] }));
-});
-
-test('a major bump under (b) at 6 days after the last minor fails', () => {
-  fails(run({ head: '2.0.0', reason: '(b)', milestone: { title: 'v2.0.0', open: 1, closed: 4 }, tags: [tag('v1.1.0', 90), tag('v1.2.0', 6, true)] }), /7 days.*v1\.2\.0/);
-});
-
-test('the 7-day rule uses the tag that raised the minor or major, not a later patch', () => {
-  // v1.2.3 is 1 day old, but v1.2.0 raised the minor 10 days ago.
-  passes(run({ ...MINOR, reason: '(b)', milestone: { title: 'v1.3.0', open: 1, closed: 1 }, tags: [tag('v1.2.0', 10), tag('v1.2.3', 1)] }));
-  // Without v1.2.0, the first tag of the 1.2 line raised it.
-  fails(run({ ...MINOR, reason: '(b)', milestone: { title: 'v1.3.0', open: 1, closed: 1 }, tags: [tag('v1.1.0', 90), tag('v1.2.1', 3)] }), /7 days.*v1\.2\.1/);
-});
-
-test('the 7-day rule passes with no release tag at all, under (b)', () => {
-  passes(run({ base: '0.9.0', head: '1.0.0', reason: '(b)', milestone: { title: 'v1.0.0', open: 1, closed: 2 }, tags: [] }));
-});
-
-test('a patch under (b) or (c) is not held by the 7-day rule', () => {
-  passes(run({ reason: '(b)', milestone: { title: 'v1.2.1', open: 1, closed: 1 }, tags: [tag('v1.2.0', 1)] }));
+test('a major version under (c) one UTC day after the tag that raised the last minor passes', () => {
+  // v1.2.1 is the latest release tag, 31 days old, so (c) holds; v1.2.0 raised the minor 1 day ago.
+  passes(run({ head: '2.0.0', reason: '(c)', milestone: { title: 'v2.0.0', open: 1, closed: 0 }, tags: [tag('v1.2.0', 1), tag('v1.2.1', 31)] }));
 });
 
 // Pre-releases.
@@ -390,10 +364,6 @@ test('a pre-release head without milestone fails', () => {
 
 test('2.0.0 from a 2.0.0-rc.3 merge base after v1.9.0: under (a) not a patch', () => {
   fails(run({ base: '2.0.0-rc.3', head: '2.0.0', milestone: { title: 'v2.0.0', open: 1, closed: 0 }, tags: [tag('v1.9.0', 40), tag('v2.0.0-rc.3', 2)] }), /\(a\).*patch/);
-});
-
-test('2.0.0 from a 2.0.0-rc.3 merge base after v1.9.0: under (b) 6 days after the last minor fails', () => {
-  fails(run({ base: '2.0.0-rc.3', head: '2.0.0', reason: '(b)', milestone: { title: 'v2.0.0', open: 1, closed: 6 }, tags: [tag('v1.8.0', 90), tag('v1.9.0', 6), tag('v2.0.0-rc.3', 2)] }), /7 days.*v1\.9\.0/);
 });
 
 // Inputs.
