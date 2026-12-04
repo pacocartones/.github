@@ -24,6 +24,8 @@ name: Commit policy
 #     branch-pattern, an optional (scope), an optional ! and ": <subject>". Other authors (outside
 #     contributors, Dependabot, Apps) are not checked. The title is read from the event file, so a
 #     rerun reads the old title: the caller runs on `edited` for a corrected title.
+#  5. With `require-body` set to true (off by default), a maintainer commit (rule 1) other than a
+#     merge commit has a body after its header unless its header type is docs or chore.
 # Ported from free-llm-api-hub's scripts/check-commit-policy.sh. tests/commit-policy.test.mjs
 # runs the script below as it is written here.
 on:
@@ -61,6 +63,10 @@ on:
         description: 'Extended regular expression that the title of a pull request opened by the maintainer (maintainer-id or maintainer-login) must match, as one string. The default is a Conventional Commits header with a type of the default branch-pattern, an optional (scope) in a-z, 0-9, dot, underscore, slash and hyphen, an optional !, then ": " and a subject. Empty turns the title check off.'
         type: string
         default: '^(feat|fix|docs|data|test|ci|chore|refactor)(\([a-z0-9._/-]+\))?!?: [^[:space:]].*$'
+      require-body:
+        description: '`true` checks that every maintainer commit except docs, chore and merge commits has a body after its header (rule 5). Off by default.'
+        type: string
+        default: 'false'
       runner:
         description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
         type: string
@@ -94,6 +100,7 @@ jobs:
           MAINTAINER_PATTERNS: ${{ inputs.maintainer-patterns }}
           EXTRA_IDENTITIES: ${{ inputs.extra-identities }}
           TITLE_PATTERN: ${{ inputs.title-pattern }}
+          REQUIRE_BODY: ${{ inputs.require-body }}
         shell: bash
         run: |
           set -euo pipefail
@@ -158,6 +165,18 @@ jobs:
             if [ "$maintainer" -eq 1 ] && git log -1 --format=%B "$sha" | grep -Eiq "$ai_pattern"; then
               echo "::error title=AI attribution in a maintainer commit::${sha:0:10} carries an AI trailer or footer; remove it (git rebase -i, reword)."
               fail=1
+            fi
+            # Rule 5: with require-body exactly "true", a maintainer commit has a body unless its
+            # header type (the text before an optional (scope), ! and ":") is docs or chore.
+            if [ "$maintainer" -eq 1 ] && [ "${REQUIRE_BODY:-}" = 'true' ]; then
+              header="$(git log -1 --format=%s "$sha")"
+              body="$(git log -1 --format=%b "$sha")"
+              type="${header%%:*}"; type="${type%%(*}"; type="${type%!}"
+              if [ "$type" != 'docs' ] && [ "$type" != 'chore' ] && ! [[ "$body" =~ [^[:space:]] ]]; then
+                shown="${header//'%'/%25}"; shown="${shown//$'\r'/%0D}"; shown="${shown//$'\n'/%0A}"
+                echo "::error title=Commit body::${sha:0:10} \"$shown\": a maintainer commit of type $type needs a body that says why (rule 5, require-body)."
+                fail=1
+              fi
             fi
           done < <(git rev-list --no-merges "${BASE_SHA}..${HEAD_SHA}")
 
