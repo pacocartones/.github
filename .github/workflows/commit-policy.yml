@@ -13,9 +13,9 @@ name: Commit policy
 #     Other contributors keep their own identities and attribution choices.
 #  3. A pull request from a branch of the repository itself uses a branch name that
 #     matches `branch-pattern` (by default standards v2: type/short-slug, dots only in a
-#     vX.Y.Z segment, or release/vX.Y.Z; plus the shared exemptions bot/*, codex-security/arp_*,
-#     changeset-release/main and gh-pages, which exist only where a tool uses them). Branches in
-#     forks are not checked; Dependabot's dependabot/* branches are exempt when Dependabot opened them.
+#     vX.Y.Z segment, or release/vX.Y.Z; plus the shared exemptions bot/*, codex-security/arp_* and
+#     changeset-release/main, which exist only where a tool uses them). Branches in forks are not
+#     checked; Dependabot's dependabot/* branches are exempt when Dependabot opened them.
 #  4. A pull request opened by the maintainer has a title that matches `title-pattern`. The
 #     maintainer is the pull request author whose numeric account id (.pull_request.user.id) equals
 #     `maintainer-id`, so a renamed account still counts, or whose login equals `maintainer-login`
@@ -24,6 +24,8 @@ name: Commit policy
 #     branch-pattern, an optional (scope), an optional ! and ": <subject>". Other authors (outside
 #     contributors, Dependabot, Apps) are not checked. The title is read from the event file, so a
 #     rerun reads the old title: the caller runs on `edited` for a corrected title.
+#  5. With `require-body` set to true (off by default), a maintainer commit (rule 1) other than a
+#     merge commit has a body after its header unless its header type is docs or chore.
 # Ported from free-llm-api-hub's scripts/check-commit-policy.sh. tests/commit-policy.test.mjs
 # runs the script below as it is written here.
 on:
@@ -46,9 +48,9 @@ on:
         type: string
         default: '253313177'
       branch-pattern:
-        description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z), plus the shared exemptions for tool branches (bot/*, codex-security/arp_<hex32>, changeset-release/main, gh-pages).
+        description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z), plus the shared exemptions for tool branches (bot/*, codex-security/arp_<hex32>, changeset-release/main).
         type: string
-        default: '^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|[a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|release/v[0-9]+\.[0-9]+\.[0-9]+|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$'
+        default: '^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|[a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|release/v[0-9]+\.[0-9]+\.[0-9]+|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main)$'
       maintainer-patterns:
         description: Extended regular expression, matched case-insensitively against each author and committer name and email; a match also marks the commit as a maintainer commit. It catches tool or agent identities that must never author maintainer commits, so such a commit must use a maintainer identity. The default catches the names "maintainer" and "agent:*" and addresses ending in @hq.local. Empty matches nothing.
         type: string
@@ -61,6 +63,10 @@ on:
         description: 'Extended regular expression that the title of a pull request opened by the maintainer (maintainer-id or maintainer-login) must match, as one string. The default is a Conventional Commits header with a type of the default branch-pattern, an optional (scope) in a-z, 0-9, dot, underscore, slash and hyphen, an optional !, then ": " and a subject. Empty turns the title check off.'
         type: string
         default: '^(feat|fix|docs|data|test|ci|chore|refactor)(\([a-z0-9._/-]+\))?!?: [^[:space:]].*$'
+      require-body:
+        description: '`true` checks that every maintainer commit except docs, chore and merge commits has a body after its header (rule 5). Off by default.'
+        type: string
+        default: 'false'
       runner:
         description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
         type: string
@@ -94,6 +100,7 @@ jobs:
           MAINTAINER_PATTERNS: ${{ inputs.maintainer-patterns }}
           EXTRA_IDENTITIES: ${{ inputs.extra-identities }}
           TITLE_PATTERN: ${{ inputs.title-pattern }}
+          REQUIRE_BODY: ${{ inputs.require-body }}
         shell: bash
         run: |
           set -euo pipefail
@@ -158,6 +165,18 @@ jobs:
             if [ "$maintainer" -eq 1 ] && git log -1 --format=%B "$sha" | grep -Eiq "$ai_pattern"; then
               echo "::error title=AI attribution in a maintainer commit::${sha:0:10} carries an AI trailer or footer; remove it (git rebase -i, reword)."
               fail=1
+            fi
+            # Rule 5: with require-body exactly "true", a maintainer commit has a body unless its
+            # header type (the text before an optional (scope), ! and ":") is docs or chore.
+            if [ "$maintainer" -eq 1 ] && [ "${REQUIRE_BODY:-}" = 'true' ]; then
+              header="$(git log -1 --format=%s "$sha")"
+              body="$(git log -1 --format=%b "$sha")"
+              type="${header%%:*}"; type="${type%%(*}"; type="${type%!}"
+              if [ "$type" != 'docs' ] && [ "$type" != 'chore' ] && ! [[ "$body" =~ [^[:space:]] ]]; then
+                shown="${header//'%'/%25}"; shown="${shown//$'\r'/%0D}"; shown="${shown//$'\n'/%0A}"
+                echo "::error title=Commit body::${sha:0:10} \"$shown\": a maintainer commit of type $type needs a body that says why (rule 5, require-body)."
+                fail=1
+              fi
             fi
           done < <(git rev-list --no-merges "${BASE_SHA}..${HEAD_SHA}")
 

@@ -7,8 +7,8 @@ name: AI footer strip
 # with only blank lines between them), one `---` line just before the first of them (only
 # blank lines between) also goes if a blank line or the start of the body precedes it.
 # Nothing else in the text changes (a Co-Authored-By line stays).
-# The maintainer account is matched by its numeric id (253313177), not its login: a renamed
-# account keeps its id.
+# The maintainer account is matched by its numeric id (the `maintainer-id` input, by default
+# 253313177), not its login: a renamed account keeps its id.
 # How the text is read: the job gets only ids, the event name, the repository and the URL.
 # No body or title goes into an expression, env, a command line argument, the log, a notice or
 # the job summary, because the Actions log prints a step's environment and a public log keeps
@@ -31,6 +31,10 @@ name: AI footer strip
 on:
   workflow_call:
     inputs:
+      maintainer-id:
+        description: 'The maintainer''s numeric GitHub account id: only text written by this account is edited, even after a rename of the login. Empty, or anything that is not a number, edits nothing.'
+        type: string
+        default: '253313177'
       runner:
         description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
         type: string
@@ -45,16 +49,16 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' &&
         (github.event.action == 'opened' || github.event.action == 'edited') &&
-        github.event.pull_request.user.id == 253313177) ||
+        github.event.pull_request.user.id == inputs.maintainer-id) ||
       (github.event_name == 'issues' &&
         (github.event.action == 'opened' || github.event.action == 'edited') &&
-        github.event.issue.user.id == 253313177) ||
+        github.event.issue.user.id == inputs.maintainer-id) ||
       ((github.event_name == 'issue_comment' || github.event_name == 'pull_request_review_comment') &&
         (github.event.action == 'created' || github.event.action == 'edited') &&
-        github.event.comment.user.id == 253313177) ||
+        github.event.comment.user.id == inputs.maintainer-id) ||
       (github.event_name == 'pull_request_review' &&
         (github.event.action == 'submitted' || github.event.action == 'edited') &&
-        github.event.review.user.id == 253313177)
+        github.event.review.user.id == inputs.maintainer-id)
     runs-on: ${{ github.event.repository.private && github.event_name != 'pull_request_target' && fromJSON(inputs.runner) || 'ubuntu-latest' }}
     timeout-minutes: 3
     defaults:
@@ -68,6 +72,7 @@ jobs:
       REPO: ${{ github.repository }}
       EVENT: ${{ github.event_name }}
       AUTHOR_ID: ${{ github.event.review.user.id || github.event.comment.user.id || github.event.pull_request.user.id || github.event.issue.user.id }}
+      MAINTAINER_ID: ${{ inputs.maintainer-id }}
       ISSUE: ${{ github.event.issue.number }}
       PR: ${{ github.event.pull_request.number }}
       COMMENT_ID: ${{ github.event.comment.id }}
@@ -78,7 +83,7 @@ jobs:
         id: strip
         run: |
           set -euo pipefail
-          if [ "$AUTHOR_ID" != "253313177" ]; then
+          if [ -z "$MAINTAINER_ID" ] || [ "$AUTHOR_ID" != "$MAINTAINER_ID" ]; then
             echo "not written by the maintainer account"
             exit 0
           fi

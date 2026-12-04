@@ -3,7 +3,7 @@
 Default community health files and reusable GitHub Actions workflows for [@pacocartones](https://github.com/pacocartones)' repositories. One change here reaches every repository that uses them.
 
 - [Community health files](#community-health-files)
-- [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip), [not-blocked](#not-blocked), [runner input](#runner-input)
+- [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip), [not-blocked](#not-blocked), [release-reason](#release-reason), [runner input](#runner-input)
 - [Pinning by SHA](#pinning-by-sha)
 - [Security rules](#security-rules)
 - [Releases](#releases)
@@ -27,16 +27,16 @@ Notes:
 - Issue templates are all-or-nothing: if a repository has any valid template or `config.yml` in its own `.github/ISSUE_TEMPLATE/`, none of these defaults is used there.
 - The forms set the account's issue type with `type:` and apply no labels. The label set is [`.github/labels.tsv`](.github/labels.tsv) (labels v2): if a form ever applies a label, it must exist here and in every repository that uses the form.
 - Inherited files are not in clones: agents read them here.
-- `SECURITY.md` relies on private vulnerability reporting, which is enabled per repository (Settings → Code security).
+- `SECURITY.md` relies on private vulnerability reporting, which is enabled per repository (Settings → Advanced Security).
 - A license cannot be inherited; every repository needs its own `LICENSE`.
 
 ## Reusable workflows
 
 Each workflow runs on `workflow_call` only, grants nothing at the top (`permissions: {}`), declares the narrowest permissions per job, pins every action by full commit SHA, checks out with `persist-credentials: false`, and needs no secrets. A called workflow can never get more permissions than the calling job grants, so each example below grants exactly what the workflow needs.
 
-In the examples, replace `<sha>` with a full commit SHA of this repository (see [Pinning by SHA](#pinning-by-sha)). A check's name is `<caller job> / <job name>`: the caller's job `name` (its id, when it has none), then the name of the job in the reusable workflow, for example `commit-policy / Commit policy`.
+In the examples, replace `<sha>` with the full commit SHA of a release tag of this repository (see [Pinning by SHA](#pinning-by-sha)). A check's name is `<caller job> / <job name>`: the caller's job `name` (its id, when it has none), then the name of the job in the reusable workflow, for example `commit-policy / Commit policy`.
 
-`verify`, `commit-policy`, `ai-footer-strip` and `not-blocked` also take a `runner` input, for private repositories only: see [Runner input](#runner-input).
+`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked` and `release-reason` also take a `runner` input, for private repositories only: see [Runner input](#runner-input).
 
 ### verify
 
@@ -64,7 +64,7 @@ jobs:
   verify:
     permissions:
       contents: read
-    uses: pacocartones/.github/.github/workflows/verify.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/verify.yml@<sha> # vX.Y.Z
     with:
       extra-commands: |
         npm run lint
@@ -77,8 +77,9 @@ jobs:
 
 1. A commit whose author or committer looks like the maintainer must use exactly the maintainer name and email, or exactly one of the `extra-identities` pairs. It looks like the maintainer when a name or email is the maintainer name or login, the maintainer email or the login's noreply address, a name or email of an `extra-identities` pair, or when it matches `maintainer-patterns`. By default that pattern catches the tool and agent identities `maintainer`, `agent:*` and `@hq.local` addresses, which must never author maintainer commits.
 2. Such a commit carries no AI co-author trailer (`Co-authored-by: Claude …`, `Copilot`, `Codex`, …) and no "Generated with/by …" footer. Other contributors keep their own identities and attribution choices.
-3. A pull request from a branch of the repository itself uses a branch name matching `branch-pattern`. The default is the standards v2 rule: `<type>/<short-slug>` in lowercase `a-z`, `0-9` and hyphens, with dots only in a `vX.Y.Z` segment (`docs/pin-action-v1.8.0`), or `release/vX.Y.Z` for the pull request that prepares that release. The same default also accepts the shared tool branches, which exist only where a tool uses them: `bot/*` (our Apps), `codex-security/arp_<hex32>`, `changeset-release/main` and `gh-pages`. Any other tool prefix, `claude/*` included, is rejected: create the branch with its standard name before the first commit. Branches in forks are not checked; `dependabot/*` branches are exempt when Dependabot opened them.
+3. A pull request from a branch of the repository itself uses a branch name matching `branch-pattern`. The default is the standards v2 rule: `<type>/<short-slug>` in lowercase `a-z`, `0-9` and hyphens, with dots only in a `vX.Y.Z` segment (`docs/pin-action-v1.8.0`), or `release/vX.Y.Z` for the pull request that prepares that release. The same default also accepts the shared tool branches, which exist only where a tool uses them: `bot/*` (our Apps), `codex-security/arp_<hex32>` and `changeset-release/main`. Any other tool prefix, `claude/*` included, is rejected: create the branch with its standard name before the first commit. Branches in forks are not checked; `dependabot/*` branches are exempt when Dependabot opened them.
 4. A pull request opened by the maintainer has a title matching `title-pattern`. The maintainer is the author whose numeric account id (`.pull_request.user.id` in the event) equals `maintainer-id`, so a renamed account still counts, or whose login equals `maintainer-login` (compared case-insensitively); with an empty `maintainer-id`, or an event without an id, only the login decides. The default is a Conventional Commits header: a type of the default `branch-pattern` (`feat`, `fix`, `docs`, `data`, `test`, `ci`, `chore`, `refactor`), an optional `(scope)` in `a-z`, `0-9`, `.`, `_`, `/` and `-`, an optional `!`, then `: ` and a subject, for example `feat(commit-policy): check pull request titles`. With a squash merge the title becomes the commit. Pull requests by anyone else (outside contributors, Dependabot, Apps) are not checked. The title is read from the event file with `jq`, never pasted into the script. A title is edited without a new commit, so the caller runs on `edited` as well (see the example below); a rerun reads the old event, so a corrected title needs the run that the edit starts.
+5. With `require-body: true`, a commit that looks like the maintainer's (rule 1), other than a merge commit, has a body (a blank line after the header, then at least one line of text) unless its header type is `docs` or `chore`. The body says why the change is made. Outside contributors' commits are not checked. Off by default.
 
 Outside a pull request, or with no event file, it does nothing and passes.
 
@@ -88,10 +89,11 @@ Outside a pull request, or with no event file, it does nothing and passes.
 | `maintainer-email` | `253313177+pacocartones@users.noreply.github.com` | The maintainer's `git user.email`. |
 | `maintainer-login` | `pacocartones` | The maintainer's GitHub login. A pull request by this login (any case) or by `maintainer-id` is the maintainer's for rule 4. |
 | `maintainer-id` | `253313177` | The maintainer's numeric GitHub account id. A pull request whose author has exactly this id is the maintainer's for rule 4, even after a rename. Empty leaves only `maintainer-login`. |
-| `branch-pattern` | `^((feat\|fix\|docs\|data\|test\|ci\|chore\|refactor)/((([a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)\|[a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)\|release/v[0-9]+\.[0-9]+\.[0-9]+\|bot/[a-z0-9][a-z0-9/-]*\|codex-security/arp_[0-9a-f]{32}\|changeset-release/main\|gh-pages)$` | Extended regex for branch names (standards v2 and the shared tool branches, see rule 3). |
+| `branch-pattern` | `^((feat\|fix\|docs\|data\|test\|ci\|chore\|refactor)/((([a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)\|[a-z0-9]+\|v[0-9]+\.[0-9]+\.[0-9]+)\|release/v[0-9]+\.[0-9]+\.[0-9]+\|bot/[a-z0-9][a-z0-9/-]*\|codex-security/arp_[0-9a-f]{32}\|changeset-release/main)$` | Extended regex for branch names (standards v2 and the shared tool branches, see rule 3). |
 | `maintainer-patterns` | `^(maintainer\|agent:.*)$\|@hq\.local$` | Extended regex, matched case-insensitively against each author and committer name and email; a match also makes it a maintainer commit (rule 1). It catches tool or agent identities that must never author maintainer commits. Empty matches nothing. |
 | `extra-identities` | empty | Newline-separated `Name <email>` pairs that are also valid maintainer identities, for example a second maintainer (one line per address). Their names and emails also make it a maintainer commit. |
 | `title-pattern` | `^(feat\|fix\|docs\|data\|test\|ci\|chore\|refactor)(\([a-z0-9._/-]+\))?!?: [^[:space:]].*$` | Extended regex that the title of a pull request opened by the maintainer (`maintainer-id` or `maintainer-login`) must match, as one string (rule 4). Empty turns the title check off. |
+| `require-body` | `false` | `true` makes rule 5 apply: a maintainer commit other than `docs`, `chore` or a merge has a body. |
 | `runner` | `'"ubuntu-latest"'` | See [Runner input](#runner-input). |
 
 Permissions: `contents: read`.
@@ -107,7 +109,7 @@ jobs:
   commit-policy:
     permissions:
       contents: read
-    uses: pacocartones/.github/.github/workflows/commit-policy.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/commit-policy.yml@<sha> # vX.Y.Z
 ```
 
 The `uses:` line lives in the pull request's own tree, so a pull request could point it elsewhere. Make the check required in branch protection and review changes to workflow files.
@@ -138,7 +140,7 @@ jobs:
       security-events: write
       actions: read
       contents: read
-    uses: pacocartones/.github/.github/workflows/codeql.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/codeql.yml@<sha> # vX.Y.Z
 ```
 
 For several languages, add `strategy: { matrix: { language: [javascript-typescript, actions] } }` to the job and pass `with: { language: '${{ matrix.language }}' }`.
@@ -184,14 +186,27 @@ jobs:
       contents: read
       issues: write
       pull-requests: read
-    uses: pacocartones/.github/.github/workflows/labels-sync.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/labels-sync.yml@<sha> # vX.Y.Z
     with:
       prune: ${{ inputs.prune }}
 ```
 
 ### ai-footer-strip
 
-[`.github/workflows/ai-footer-strip.yml`](.github/workflows/ai-footer-strip.yml): when @pacocartones opens or edits an issue or a pull request (its description), or posts or edits a comment, review comment or review, removes a line that is entirely an AI footer (`Generated by|with` Claude Code, optionally as a link, with a robot emoji, `_`/`*` emphasis or a final period) and the blank lines it leaves at the end; when footers are the last text of the body (one, or several with only blank lines between them), one `---` line just before the first of them (only blank lines between them) goes too if a blank line or the start of the body comes before it, while a `---` under a line of text (a heading underline), one with text between it and the footer, or one before a footer that has text after it stays; nothing else in the text changes. The maintainer account is matched by its numeric id, so a renamed account is still recognized. The job gets only ids, the event name, the repository and the URL: no body or title goes into an expression, `env:`, a command line argument, the log, a notice or the job summary, because the Actions log prints a step's environment and a public log keeps that text after it is edited. The script reads the text inside the step with `gh api` (a GET of the endpoint it would write to: the issue, the pull request, the comment, the review comment or the review itself) into a file under `$RUNNER_TEMP`, and takes the body byte for byte; without a footer it writes nothing. With one, right before writing it reads the item again and compares the two bodies byte for byte: if they differ it strips the new one and reads again, three times at most, then fails without writing; if the new body has no footer it writes nothing. This narrows the window and does not close it: the API has no conditional write, so an edit that lands between the last read and the write can still be overwritten. A read that answers 404 or 410 means the item no longer exists: the job ends green, writes nothing and logs the kind of object, never its text. Any other failed read (403 included), any failed write, and a tool that fails while looking for the footer fail the job with one `::error::` line; gh's own output is never shown. No inputs but [`runner`](#runner-input), no checkout; each edit leaves a notice and a job-summary line with the event, id and URL, and no comment. Its own edit does not trigger other workflows, so a check of the caller that read the description with the footer stays red until the next push or edit.
+[`.github/workflows/ai-footer-strip.yml`](.github/workflows/ai-footer-strip.yml): when @pacocartones opens or edits an issue or a pull request (its description), or posts or edits a comment, review comment or review, removes a line that is entirely an AI footer (`Generated by|with` Claude Code, optionally as a link, with a robot emoji, `_`/`*` emphasis or a final period) and the blank lines it leaves at the end.
+
+- When footers are the last text of the body (one, or several with only blank lines between them), one `---` line just before the first of them (only blank lines between them) goes too if a blank line or the start of the body comes before it, while a `---` under a line of text (a heading underline), one with text between it and the footer, or one before a footer that has text after it stays; nothing else in the text changes.
+- The maintainer account is matched by its numeric id, so a renamed account is still recognized.
+- The job gets only ids, the event name, the repository and the URL: no body or title goes into an expression, `env:`, a command line argument, the log, a notice or the job summary, because the Actions log prints a step's environment and a public log keeps that text after it is edited.
+- The script reads the text inside the step with `gh api` (a GET of the endpoint it would write to: the issue, the pull request, the comment, the review comment or the review itself) into a file under `$RUNNER_TEMP`, and takes the body byte for byte; without a footer it writes nothing.
+- With a footer, right before writing it reads the item again and compares the two bodies byte for byte: if they differ it strips the new one and reads again, three times at most, then fails without writing; if the new body has no footer it writes nothing. This narrows the window and does not close it: the API has no conditional write, so an edit that lands between the last read and the write can still be overwritten.
+- A read that answers 404 or 410 means the item no longer exists: the job ends green, writes nothing and logs the kind of object, never its text. Any other failed read (403 included), any failed write, and a tool that fails while looking for the footer fail the job with one `::error::` line; gh's own output is never shown.
+- Inputs: `maintainer-id` (below) and [`runner`](#runner-input); no checkout; each edit leaves a notice and a job-summary line with the event, id and URL, and no comment.
+- Its own edit does not trigger other workflows, so a check of the caller that read the description with the footer stays red until the next push or edit.
+
+| Input | Default | Description |
+|---|---|---|
+| `maintainer-id` | `253313177` | The maintainer's numeric GitHub account id: only text written by this account is edited, even after a rename of the login. Empty, or anything that is not a number, edits nothing. |
 
 Permissions: `issues: write`, `pull-requests: write`.
 
@@ -215,7 +230,7 @@ jobs:
     permissions:
       issues: write
       pull-requests: write
-    uses: pacocartones/.github/.github/workflows/ai-footer-strip.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/ai-footer-strip.yml@<sha> # vX.Y.Z
 ```
 
 ### not-blocked
@@ -234,12 +249,48 @@ permissions: {}
 jobs:
   not-blocked:
     permissions: {}
-    uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # main YYYY-MM-DD
+    uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # vX.Y.Z
+```
+
+### release-reason
+
+[`.github/workflows/release-reason.yml`](.github/workflows/release-reason.yml): on a release pull request, checks that it is in the milestone of the version it releases and says why. A pull request is a release pull request when the version in the caller's version file is higher at its head than at its merge base with the base branch; any other pull request passes with "not a release pull request". It does not depend on the branch name.
+
+It fails, saying what is missing, unless:
+
+- the pull request has a milestone whose title is `v<new version>` without any pre-release suffix (or `<tag-prefix>v<new version>`);
+- its description has exactly one line `Release reason: (a)`, `(b)` or `(c)`: (a) a fix users rely on or a security fix, (b) a complete milestone, (c) 30 days without a release;
+- under (a), the new version is a patch;
+- under (b), nothing but this pull request is open in the milestone, and at least one other item in it is closed;
+- under (c), the latest `vX.Y.Z` release tag (no pre-release, no moving major tag such as `v1`) is at least 30 days old.
+
+A pre-release version (`X.Y.Z-rc.N`) needs only the milestone and the reason line, and does not count as the latest release for the last rule.
+
+Inputs: `version-file` (required, for example `package.json`), `version-path` (a `jq` path, default `.version`), `tag-prefix` (default empty) and [`runner`](#runner-input). No checkout: it reads the version file at the two commits, the milestone and the tags through the API on every run, so a new run or an edit of the pull request picks up a milestone that changed. Its check name in the caller is `<job id> / Release reason`.
+
+Permissions: `contents: read`, `issues: read` and `pull-requests: read`.
+
+```yaml
+# .github/workflows/release-reason.yml in the calling repository
+name: Release reason
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, milestoned, demilestoned]
+permissions: {}
+jobs:
+  release-reason:
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: pacocartones/.github/.github/workflows/release-reason.yml@<sha> # vX.Y.Z
+    with:
+      version-file: package.json
 ```
 
 ### Runner input
 
-`verify`, `commit-policy`, `ai-footer-strip` and `not-blocked` take one more input, `runner`, so a private repository of the account can run them on the maintainer's own runner when its GitHub-hosted minutes run out. It is a JSON value for `runs-on`, in one of two shapes:
+`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked` and `release-reason` take one more input, `runner`, so a private repository of the account can run them on the maintainer's own runner when its GitHub-hosted minutes run out. It is a JSON value for `runs-on`, in one of two shapes:
 
 - a JSON string: `"ubuntu-latest"` (the default, written `'"ubuntu-latest"'` in YAML);
 - a JSON array of labels: `["self-hosted","windows"]`.
@@ -257,17 +308,28 @@ Without the variable, or without the input, it keeps `ubuntu-latest`. In a `sche
 - Register a self-hosted runner on each private repository that uses it, never for the whole account or an organization, so no other repository can send jobs to it.
 - Never call these workflows with a self-hosted runner from a `pull_request_target` workflow; `runs-on` forces `ubuntu-latest` for that event anyway.
 - A value that is not valid JSON makes the run fail before any step, with GitHub's own error about evaluating `runs-on` (`fromJSON`). No step of the workflow can print another message.
-- Requirements of a self-hosted runner for these workflows: `bash` first on `PATH` (on Windows, Git for Windows' `C:\Program Files\Git\bin` before `C:\Windows\System32`, whose `bash.exe` is WSL's and fails), plus `jq`, `perl` and `gh` on `PATH` (Git for Windows ships `perl` but not `jq`). Node comes from `actions/setup-node`. Every `run:` step of the four workflows uses `bash`.
+- Requirements of a self-hosted runner for these workflows: `bash` first on `PATH` (on Windows, Git for Windows' `C:\Program Files\Git\bin` before `C:\Windows\System32`, whose `bash.exe` is WSL's and fails), plus `jq`, `perl` and `gh` on `PATH` (Git for Windows ships `perl` but not `jq`). Node comes from `actions/setup-node`. Every `run:` step of the five workflows uses `bash`.
 
 ## Pinning by SHA
 
-Pin each reusable workflow to a full 40-character commit SHA of this repository, with the branch and date as a comment. A SHA cannot move, so a later change here (or a compromised branch) never reaches a caller until the caller updates the pin on purpose.
+Pin each reusable workflow to the full 40-character commit SHA of a release tag, with the tag as a comment. A SHA cannot move, so a later change here (or a compromised tag or branch) never reaches a caller until the caller updates the pin on purpose.
 
 ```bash
-git ls-remote https://github.com/pacocartones/.github refs/heads/main
+git ls-remote --tags https://github.com/pacocartones/.github
 ```
 
-Copy the SHA it prints into `uses: pacocartones/.github/.github/workflows/<file>.yml@<sha> # main YYYY-MM-DD`. To take a change, update the SHA in a pull request and let CI run on it. `@main` also works but runs whatever is on `main` at the time, so use it only where that is wanted.
+The line that ends in `vX.Y.Z^{}` gives the commit of that tag. Write `uses: pacocartones/.github/.github/workflows/<file>.yml@<sha> # vX.Y.Z`.
+
+Dependabot proposes newer tags when the caller's `.github/dependabot.yml` has a `github-actions` entry. Group them so that all the pins move in one pull request:
+
+```yaml
+    groups:
+      shared-workflows:
+        patterns:
+          - "pacocartones/.github*"
+```
+
+Review that pull request like any other change: read the tag messages and the diff between the two tags. `@main` also works but runs whatever is on `main` at the time, so use it only where that is wanted.
 
 Once a week, and by hand, [`callers-check.yml`](.github/workflows/callers-check.yml) runs [`scripts/check-callers.mjs`](scripts/check-callers.mjs), which clones the public repositories listed there anonymously and checks that each pin is a full SHA on `main` where the file exists as a `workflow_call` with every input passed, that their Markdown `blob`/`tree` links into this repository, and links to its root with a `#fragment` (a heading of `README.md` on `main`), resolve (heading included), and that each calls the workflows it must; it does not check private repositories, changes nothing, opens no issue, only reports how far behind a pin is, and stops running once GitHub turns off a public repository's schedules after 60 days without activity. Indented lines (four spaces or a tab, so links inside nested lists too) and code are not read. To run it by hand, run `git fetch origin` first: it reads the checkout's `origin/main`.
 
@@ -286,7 +348,15 @@ Once a week, and by hand, [`callers-check.yml`](.github/workflows/callers-check.
 
 ## Releases
 
-This repository has no releases, tags or CHANGELOG: callers pin its reusable workflows by full commit SHA (see [Pinning by SHA](#pinning-by-sha)). Maintainers and governance: [MAINTAINERS.md](MAINTAINERS.md), [GOVERNANCE.md](GOVERNANCE.md).
+Releases are annotated tags `vX.Y.Z` on `main`. A maintainer tags each merge that changes what a caller runs or copies: a reusable workflow, `labels.tsv`, `scorecard.yml` or `actionlint.yaml`. There are no GitHub releases and no CHANGELOG: the tag message lists the pull requests it contains. Tags never move and are never deleted.
+
+- **Major** (`v2.0.0`): a caller has to change to keep working as before: an input is removed or renamed, a default or a check name changes, the caller must grant a new permission or trigger, a workflow is removed, or a new rule can fail a caller that passed before.
+- **Minor** (`v1.1.0`): something new a caller can use without changing anything: a new workflow, or a new input that is off by default.
+- **Patch** (`v1.0.1`): a fix that keeps the inputs, defaults, check names and permissions.
+
+Merges that only change docs, tests or this repository's own workflows get no tag.
+
+Maintainers and governance: [MAINTAINERS.md](MAINTAINERS.md), [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Developing this repository
 
@@ -296,7 +366,7 @@ This repository has no releases, tags or CHANGELOG: callers pin its reusable wor
 npm test
 ```
 
-[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs) runs the script of `ai-footer-strip.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, the runner input, the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
+[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs) and [`tests/release-reason.test.mjs`](tests/release-reason.test.mjs) run the scripts of `ai-footer-strip.yml` and `release-reason.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, the runner input, the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
 
 ```bash
 go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12

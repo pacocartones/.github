@@ -34,16 +34,23 @@ function inputDefault(name) {
 const SCRIPT = policyScript(WORKFLOW);
 const PACO = { name: 'Paco Cartones', email: '253313177+pacocartones@users.noreply.github.com' };
 
-function run({ name, email, message = 'change', branch, headRepo = 'pacocartones/repo', prAuthor = 'someone', prAuthorId, maintainerId, pr = true, extraIdentities, title, titlePattern, noEventFile = false }) {
+function run({ name, email, message = 'change', branch, headRepo = 'pacocartones/repo', prAuthor = 'someone', prAuthorId, maintainerId, pr = true, extraIdentities, title, titlePattern, noEventFile = false, requireBody, mergeMessage }) {
   const dir = mkdtempSync(join(tmpdir(), 'commit-policy-'));
   try {
     const git = (args, env = {}) => execFileSync('git', args, { cwd: dir, env: { ...process.env, ...env }, encoding: 'utf8' }).trim();
+    const as = { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
     git(['init', '-q']);
     git(['-c', 'user.name=base', '-c', 'user.email=base@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'base']);
     const base = git(['rev-parse', 'HEAD']);
-    git(['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', message], {
-      GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email,
-    });
+    git(['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', message], as);
+    if (mergeMessage !== undefined) {
+      // A side branch from base with one docs commit, merged with --no-ff by the same identity.
+      const main = git(['rev-parse', 'HEAD']);
+      git(['checkout', '-q', '-b', 'side', base]);
+      git(['-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'docs: side'], as);
+      git(['checkout', '-q', main]);
+      git(['-c', 'commit.gpgsign=false', 'merge', '-q', '--no-ff', '-m', mergeMessage, 'side'], as);
+    }
     const head = git(['rev-parse', 'HEAD']);
     const event = join(dir, 'event.json');
     writeFileSync(event, JSON.stringify({ pull_request: { head: { repo: { full_name: headRepo } }, user: { login: prAuthor, ...(prAuthorId === undefined ? {} : { id: prAuthorId }) }, ...(title === undefined ? {} : { title }) } }));
@@ -67,9 +74,10 @@ function run({ name, email, message = 'change', branch, headRepo = 'pacocartones
         TITLE_PATTERN: titlePattern ?? (title === undefined ? '' : inputDefault('title-pattern')),
         GITHUB_EVENT_PATH: noEventFile ? '' : (branch || title !== undefined) ? event : '',
         GITHUB_REPOSITORY: 'pacocartones/repo',
+        ...(requireBody === undefined ? {} : { REQUIRE_BODY: requireBody }),
       },
     });
-    return { code: res.status, out: res.stdout + res.stderr };
+    return { code: res.status, out: res.stdout + res.stderr, head };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -82,7 +90,7 @@ test('the inputs default to the maintainer identity and the branch naming rule',
   const version = String.raw`v[0-9]+\.[0-9]+\.[0-9]+`;
   assert.equal(inputDefault('branch-pattern'),
     `^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|${version})-)+([a-z0-9]+|${version})|[a-z0-9]+|${version})|release/${version}` +
-    `|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main|gh-pages)$`);
+    `|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main)$`);
   assert.equal(inputDefault('maintainer-patterns'), String.raw`^(maintainer|agent:.*)$|@hq\.local$`);
   assert.equal(inputDefault('extra-identities'), '');
 });
@@ -112,11 +120,11 @@ test('a slug has no empty segment: no leading, trailing or doubled hyphen', () =
 });
 
 test('the shared tool branches pass and other tool prefixes fail', () => {
-  for (const branch of ['bot/regenerate-data', 'codex-security/arp_0123456789abcdef0123456789abcdef', 'changeset-release/main', 'gh-pages']) {
+  for (const branch of ['bot/regenerate-data', 'codex-security/arp_0123456789abcdef0123456789abcdef', 'changeset-release/main']) {
     const r = run({ ...PACO, branch });
     assert.equal(r.code, 0, `${branch}\n${r.out}`);
   }
-  for (const branch of ['claude/zen-albattani-22a5d9', 'codex/task', 'copilot/fix-1', 'codex-security/arp_123', 'changeset-release/next', 'renovate/lodash', 'bot/', 'bot/Upper']) {
+  for (const branch of ['gh-pages', 'claude/zen-albattani-22a5d9', 'codex/task', 'copilot/fix-1', 'codex-security/arp_123', 'changeset-release/next', 'renovate/lodash', 'bot/', 'bot/Upper']) {
     const r = run({ ...PACO, branch });
     assert.equal(r.code, 1, `${branch}\n${r.out}`);
     assert.match(r.out, /Branch name/);
@@ -377,4 +385,95 @@ test('an empty maintainer-id or an event without an id leaves only the login', (
   assert.equal(noId.code, 0, noId.out);
   assert.equal(run({ ...PACO, prAuthor: 'pacocartones', title: 'add a thing' }).code, 1, 'no id in the event: the login decides');
   assert.equal(run({ ...PACO, prAuthor: 'someone', prAuthorId: null, title: 'add a thing' }).code, 0, 'a null id is no id');
+});
+
+// Rule 5 (require-body, off by default): a maintainer commit other than docs, chore or a merge has a body.
+const bodyError = (head, header, type) =>
+  `::error title=Commit body::${head.slice(0, 10)} "${header}": a maintainer commit of type ${type} needs a body that says why (rule 5, require-body).`;
+
+test('require-body defaults to false, is passed to the script, and nothing changes with it', () => {
+  assert.equal(inputDefault('require-body'), 'false');
+  assert.match(WORKFLOW, /\n {10}REQUIRE_BODY: \$\{\{ inputs\.require-body \}\}\n/);
+  const r = run({ ...PACO, message: 'feat: add a thing', requireBody: inputDefault('require-body') });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /Commit body/);
+});
+
+test('with require-body, a maintainer feat commit without body fails with the exact message', () => {
+  const r = run({ ...PACO, message: 'feat: add a thing', requireBody: 'true' });
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.split('\n').includes(bodyError(r.head, 'feat: add a thing', 'feat')), r.out);
+});
+
+test('with require-body, a one-line body or only a trailer line passes', () => {
+  for (const message of ['feat: add a thing\n\nThe callers need it.', 'fix: a thing\n\nRefs: #1']) {
+    const r = run({ ...PACO, message, requireBody: 'true' });
+    assert.equal(r.code, 0, `${message}\n${r.out}`);
+    assert.doesNotMatch(r.out, /Commit body/);
+  }
+});
+
+test('with require-body, only a blank line or only spaces after the header fails', () => {
+  for (const message of ['feat: add a thing\n\n', 'feat: add a thing\n\n   \n \t \n']) {
+    const r = run({ ...PACO, message, requireBody: 'true' });
+    assert.equal(r.code, 1, `${JSON.stringify(message)}\n${r.out}`);
+    assert.ok(r.out.split('\n').includes(bodyError(r.head, 'feat: add a thing', 'feat')), r.out);
+  }
+});
+
+test('with require-body, docs and chore commits without body pass', () => {
+  for (const message of ['docs: fix a link', 'chore: bump a pin', 'docs(readme): fix a link', 'chore!: drop a file']) {
+    const r = run({ ...PACO, message, requireBody: 'true' });
+    assert.equal(r.code, 0, `${message}\n${r.out}`);
+  }
+});
+
+test('with require-body, a type with scope and ! names the type only', () => {
+  const r = run({ ...PACO, message: 'feat(x)!: drop the old input', requireBody: 'true' });
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.split('\n').includes(bodyError(r.head, 'feat(x)!: drop the old input', 'feat')), r.out);
+});
+
+test('with require-body, a header that is not Conventional uses its text before the first colon as the type', () => {
+  const r = run({ ...PACO, message: 'Update: the readme', requireBody: 'true' });
+  assert.equal(r.code, 1, r.out);
+  assert.ok(r.out.split('\n').includes(bodyError(r.head, 'Update: the readme', 'Update')), r.out);
+});
+
+test('with require-body, a merge commit is not checked', () => {
+  const r = run({ ...PACO, message: 'feat: add a thing\n\nThe callers need it.', mergeMessage: 'feat: merge side', requireBody: 'true' });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /Commit body/);
+});
+
+test('with require-body, an outside contributor commit without body passes', () => {
+  const r = run({ name: 'Ana', email: 'ana@example.com', message: 'feat: add a thing', requireBody: 'true' });
+  assert.equal(r.code, 0, r.out);
+});
+
+test('with require-body, only the exact value true turns the rule on', () => {
+  for (const requireBody of ['false', '', 'TRUE', 'yes', '1']) {
+    const r = run({ ...PACO, message: 'feat: add a thing', requireBody });
+    assert.equal(r.code, 0, `${requireBody}\n${r.out}`);
+  }
+});
+
+test('with require-body, the message holds no text of the body and the header is only text', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'commit-policy-body-'));
+  try {
+    const marker = join(dir, 'ran');
+    const header = `feat: "q" 'q' \`touch ${marker}\` $(touch ${marker}) 100%`;
+    const r = run({ ...PACO, message: `${header}\n\n  \n`, requireBody: 'true' });
+    assert.equal(r.code, 1, r.out);
+    assert.throws(() => readFileSync(marker), 'nothing in the header ran');
+    const lines = r.out.split('\n').filter((l) => l.startsWith('::error title=Commit body::'));
+    assert.equal(lines.length, 1, r.out);
+    assert.equal(lines[0], bodyError(r.head, header.replaceAll('%', '%25'), 'feat'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // A commit with a body passes and its text is never printed.
+  const ok = run({ ...PACO, message: 'feat: add a thing\n\nSECRET-BODY-TEXT', requireBody: 'true' });
+  assert.equal(ok.code, 0, ok.out);
+  assert.doesNotMatch(ok.out, /SECRET-BODY-TEXT/);
 });

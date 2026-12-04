@@ -31,7 +31,7 @@ const RUNS_ON = (() => {
   assert.ok(m, 'tests/runner-input.test.mjs defines const RUNS_ON = "...";');
   return m[1];
 })();
-const REUSABLE = ['ai-footer-strip.yml', 'codeql.yml', 'commit-policy.yml', 'labels-sync.yml', 'not-blocked.yml', 'verify.yml'];
+const REUSABLE = ['ai-footer-strip.yml', 'codeql.yml', 'commit-policy.yml', 'labels-sync.yml', 'not-blocked.yml', 'release-reason.yml', 'verify.yml'];
 
 const indent = (line) => line.match(/^ */)[0].length;
 const code = (line) => line.replace(/\s+#.*$/, '');
