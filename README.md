@@ -3,7 +3,7 @@
 Default community health files and reusable GitHub Actions workflows for [@pacocartones](https://github.com/pacocartones)' repositories. One change here reaches every repository that uses them.
 
 - [Community health files](#community-health-files)
-- [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip), [not-blocked](#not-blocked), [runner input](#runner-input)
+- [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip), [not-blocked](#not-blocked), [release-reason](#release-reason), [runner input](#runner-input)
 - [Pinning by SHA](#pinning-by-sha)
 - [Security rules](#security-rules)
 - [Releases](#releases)
@@ -36,7 +36,7 @@ Each workflow runs on `workflow_call` only, grants nothing at the top (`permissi
 
 In the examples, replace `<sha>` with a full commit SHA of this repository (see [Pinning by SHA](#pinning-by-sha)). A check's name is `<caller job> / <job name>`: the caller's job `name` (its id, when it has none), then the name of the job in the reusable workflow, for example `commit-policy / Commit policy`.
 
-`verify`, `commit-policy`, `ai-footer-strip` and `not-blocked` also take a `runner` input, for private repositories only: see [Runner input](#runner-input).
+`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked` and `release-reason` also take a `runner` input, for private repositories only: see [Runner input](#runner-input).
 
 ### verify
 
@@ -252,9 +252,45 @@ jobs:
     uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # main YYYY-MM-DD
 ```
 
+### release-reason
+
+[`.github/workflows/release-reason.yml`](.github/workflows/release-reason.yml): on a release pull request, checks that it is in the milestone of the version it releases and says why. A pull request is a release pull request when the version in the caller's version file is higher at its head than at its merge base with the base branch; any other pull request passes with "not a release pull request". It does not depend on the branch name.
+
+It fails, saying what is missing, unless:
+
+- the pull request has a milestone whose title is `v<new version>` without any pre-release suffix (or `<tag-prefix>v<new version>`);
+- its description has exactly one line `Release reason: (a)`, `(b)` or `(c)`: (a) a fix users rely on or a security fix, (b) a complete milestone, (c) 30 days without a release;
+- under (a), the new version is a patch;
+- under (b), nothing but this pull request is open in the milestone, and at least one other item in it is closed;
+- under (c), the latest `vX.Y.Z` release tag (no pre-release, no moving major tag such as `v1`) is at least 30 days old.
+
+A pre-release version (`X.Y.Z-rc.N`) needs only the milestone and the reason line, and does not count as the latest release for the last rule.
+
+Inputs: `version-file` (required, for example `package.json`), `version-path` (a `jq` path, default `.version`), `tag-prefix` (default empty) and [`runner`](#runner-input). No checkout: it reads the version file at the two commits, the milestone and the tags through the API on every run, so a new run or an edit of the pull request picks up a milestone that changed. Its check name in the caller is `<job id> / Release reason`.
+
+Permissions: `contents: read`, `issues: read` and `pull-requests: read`.
+
+```yaml
+# .github/workflows/release-reason.yml in the calling repository
+name: Release reason
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, milestoned, demilestoned]
+permissions: {}
+jobs:
+  release-reason:
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: pacocartones/.github/.github/workflows/release-reason.yml@<sha> # main YYYY-MM-DD
+    with:
+      version-file: package.json
+```
+
 ### Runner input
 
-`verify`, `commit-policy`, `ai-footer-strip` and `not-blocked` take one more input, `runner`, so a private repository of the account can run them on the maintainer's own runner when its GitHub-hosted minutes run out. It is a JSON value for `runs-on`, in one of two shapes:
+`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked` and `release-reason` take one more input, `runner`, so a private repository of the account can run them on the maintainer's own runner when its GitHub-hosted minutes run out. It is a JSON value for `runs-on`, in one of two shapes:
 
 - a JSON string: `"ubuntu-latest"` (the default, written `'"ubuntu-latest"'` in YAML);
 - a JSON array of labels: `["self-hosted","windows"]`.
@@ -272,7 +308,7 @@ Without the variable, or without the input, it keeps `ubuntu-latest`. In a `sche
 - Register a self-hosted runner on each private repository that uses it, never for the whole account or an organization, so no other repository can send jobs to it.
 - Never call these workflows with a self-hosted runner from a `pull_request_target` workflow; `runs-on` forces `ubuntu-latest` for that event anyway.
 - A value that is not valid JSON makes the run fail before any step, with GitHub's own error about evaluating `runs-on` (`fromJSON`). No step of the workflow can print another message.
-- Requirements of a self-hosted runner for these workflows: `bash` first on `PATH` (on Windows, Git for Windows' `C:\Program Files\Git\bin` before `C:\Windows\System32`, whose `bash.exe` is WSL's and fails), plus `jq`, `perl` and `gh` on `PATH` (Git for Windows ships `perl` but not `jq`). Node comes from `actions/setup-node`. Every `run:` step of the four workflows uses `bash`.
+- Requirements of a self-hosted runner for these workflows: `bash` first on `PATH` (on Windows, Git for Windows' `C:\Program Files\Git\bin` before `C:\Windows\System32`, whose `bash.exe` is WSL's and fails), plus `jq`, `perl` and `gh` on `PATH` (Git for Windows ships `perl` but not `jq`). Node comes from `actions/setup-node`. Every `run:` step of the five workflows uses `bash`.
 
 ## Pinning by SHA
 
@@ -309,7 +345,7 @@ This repository has no releases, tags or CHANGELOG: callers pin its reusable wor
 npm test
 ```
 
-[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs) runs the script of `ai-footer-strip.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, the runner input, the workflow rules above and the community files. To lint locally:
+[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs) and [`tests/release-reason.test.mjs`](tests/release-reason.test.mjs) run the scripts of `ai-footer-strip.yml` and `release-reason.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, the runner input, the workflow rules above and the community files. To lint locally:
 
 ```bash
 go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12

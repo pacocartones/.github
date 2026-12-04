@@ -1,0 +1,328 @@
+name: Release reason
+
+# Reusable, for pull_request events (opened, edited, synchronize, reopened, milestoned,
+# demilestoned). On a release pull request, checks that it is in the milestone of the version it
+# releases and gives one of three reasons; any other pull request passes at once.
+# A release pull request: the version at `version-path` in `version-file` is higher (SemVer
+# precedence) at the head than at the merge base of the pull request's base and head. The base
+# branch's current tip is never read, and the branch name does not matter.
+# Rules, all reported at once as ::error:: lines:
+#   1. a milestone titled exactly <tag-prefix>v<new version without any pre-release suffix>;
+#   2. exactly one description line "Release reason: (a)", "(b)" or "(c)";
+#   3. a pre-release head version needs only 1 and 2;
+#   4. (a) the new version is a patch of the latest release tag <tag-prefix>vX.Y.Z;
+#      (b) nothing but this pull request is open in the milestone, and at least one other item
+#          in it is closed;
+#      (c) the latest release tag is at least 30 UTC days old.
+# "Release tag" means <tag-prefix>vX.Y.Z exactly: no pre-release tag, no moving major tag such
+# as v1; the latest is the highest by version. A tag's date is the tagger date of an annotated
+# tag, or the committer date of a lightweight one; a GitHub Release's date is never read.
+# How it reads: no checkout, no code from the pull request runs. The job gets only the
+# repository, the pull request number and the inputs. Everything else is read through the API on
+# every run (so a rerun or an edit picks up a changed milestone): the pull request, the merge
+# base (compare), the version file at the merge base and at the head (contents with ref=), the
+# milestone (never the event's snapshot) and the tags with their dates, into files under
+# $RUNNER_TEMP. gh's output and errors go to files and are never printed. No title, body or file
+# content goes into an expression, env, a command line argument, the log or the job summary;
+# only versions that parsed as SemVer, the expected milestone title, the reason letter, counts and
+# dates are printed. The clock is read once, by the first step; the check reads it from NOW.
+# tests/release-reason.test.mjs runs the check script below as it is written here.
+on:
+  workflow_call:
+    inputs:
+      version-file:
+        description: 'A JSON file in the calling repository that holds the version, for example package.json.'
+        type: string
+        required: true
+      version-path:
+        description: 'A jq path in version-file to a SemVer version (X.Y.Z or X.Y.Z-pre.N).'
+        type: string
+        default: '.version'
+      tag-prefix:
+        description: 'Prefix of release tags and milestones: they are <tag-prefix>vX.Y.Z, for example mcp-v1.2.0.'
+        type: string
+        default: ''
+      runner:
+        description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
+        type: string
+        default: '"ubuntu-latest"'
+
+permissions: {}
+
+jobs:
+  check:
+    name: Release reason
+    runs-on: ${{ github.event.repository.private && github.event_name != 'pull_request_target' && fromJSON(inputs.runner) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      VERSION_FILE: ${{ inputs.version-file }}
+      VERSION_PATH: ${{ inputs.version-path }}
+      TAG_PREFIX: ${{ inputs.tag-prefix }}
+    steps:
+      - name: Read the clock
+        id: clock
+        run: |
+          echo "now=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      - name: Check the milestone and the reason
+        id: check
+        env:
+          NOW: ${{ steps.clock.outputs.now }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          if [ -z "$PR" ]; then
+            echo "not a pull request: nothing to check"
+            exit 0
+          fi
+          tmp=$RUNNER_TEMP/release-reason
+          mkdir -p "$tmp"
+          errors=()
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+
+          # The HTTP status of a call: the first line gh prints with -i, before any header or byte
+          # of the answer.
+          status_of() {
+            head -n 1 "$1" | awk '$1 ~ /^HTTP\// && $2 ~ /^[0-9][0-9][0-9]$/ { print $2 }'
+          }
+          # get NAME ENDPOINT WHAT [ACCEPT]: a GET whose body lands in $tmp/NAME. Returns 0 on 200
+          # and 1 on 404; anything else fails the job with one error. gh's output stays in files.
+          get() {
+            local name=$1 endpoint=$2 what=$3 accept=${4:-application/vnd.github+json} status
+            gh api -i -H "Accept: $accept" "$endpoint" > "$tmp/$name.http" 2> "$tmp/$name.err" || true
+            status=$(status_of "$tmp/$name.http")
+            case "$status" in
+              200)
+                perl -0777 -ne 'print $1 if /\A.*?\r?\n\r?\n(.*)\z/s' "$tmp/$name.http" > "$tmp/$name" ;;
+              404)
+                return 1 ;;
+              *)
+                fail "Could not read $what (HTTP ${status:-no answer})." ;;
+            esac
+          }
+
+          # SemVer X.Y.Z with an optional pre-release suffix, no build metadata.
+          n='(0|[1-9][0-9]*)'
+          id='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+          semver="^$n\\.$n\\.$n(-$id(\\.$id)*)?$"
+          # Compares two numbers written without leading zeros, of any length: prints -1, 0 or 1.
+          num_cmp() {
+            if [ "${#1}" -ne "${#2}" ]; then
+              [ "${#1}" -lt "${#2}" ] && echo -1 || echo 1
+            elif [[ $1 < $2 ]]; then echo -1
+            elif [[ $1 > $2 ]]; then echo 1
+            else echo 0
+            fi
+          }
+          # SemVer precedence of two valid versions: prints -1, 0 or 1.
+          semver_cmp() {
+            local a=$1 b=$2 ap='' bp='' c i x y
+            [[ $a == *-* ]] && ap=${a#*-}
+            [[ $b == *-* ]] && bp=${b#*-}
+            local -a ac bc ai bi
+            IFS=. read -r -a ac <<< "${a%%-*}"
+            IFS=. read -r -a bc <<< "${b%%-*}"
+            for i in 0 1 2; do
+              c=$(num_cmp "${ac[$i]}" "${bc[$i]}")
+              if [ "$c" != 0 ]; then echo "$c"; return; fi
+            done
+            if [ -z "$ap" ] && [ -z "$bp" ]; then echo 0; return; fi
+            if [ -z "$ap" ]; then echo 1; return; fi
+            if [ -z "$bp" ]; then echo -1; return; fi
+            IFS=. read -r -a ai <<< "$ap"
+            IFS=. read -r -a bi <<< "$bp"
+            for ((i = 0; i < ${#ai[@]} && i < ${#bi[@]}; i++)); do
+              x=${ai[$i]} y=${bi[$i]}
+              if [[ $x =~ ^[0-9]+$ && $y =~ ^[0-9]+$ ]]; then
+                c=$(num_cmp "$x" "$y")
+              elif [[ $x =~ ^[0-9]+$ ]]; then c=-1
+              elif [[ $y =~ ^[0-9]+$ ]]; then c=1
+              elif [[ $x < $y ]]; then c=-1
+              elif [[ $x > $y ]]; then c=1
+              else c=0
+              fi
+              if [ "$c" != 0 ]; then echo "$c"; return; fi
+            done
+            num_cmp "${#ai[@]}" "${#bi[@]}"
+          }
+          # The UTC day number of an ISO 8601 time from the API, or of NOW.
+          iso='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+          day_of() {
+            local s
+            [[ $1 =~ $iso ]] || return 1
+            s=$(date -u -d "$1" +%s) || return 1
+            echo $(( s / 86400 ))
+          }
+          day_name() {
+            local d
+            d=$(date -u -d "@$(( $1 * 86400 ))" +%Y-%m-%d)
+            echo "$d"
+          }
+          today=$(day_of "$NOW") || fail "NOW is not an ISO 8601 UTC time."
+
+          # The pull request, read now: its base and head commits, its milestone number, its state,
+          # and how many description lines are a reason line (the body itself is never printed).
+          get pr "repos/$REPO/pulls/$PR" "pull request $PR" || fail "Could not read pull request $PR (HTTP 404)."
+          base_sha=$(jq -r '.base.sha // ""' "$tmp/pr")
+          head_sha=$(jq -r '.head.sha // ""' "$tmp/pr")
+          [[ $base_sha =~ ^[0-9a-f]{40}$ && $head_sha =~ ^[0-9a-f]{40}$ ]] || fail "Could not read the base and head commits of pull request $PR."
+          milestone_number=$(jq -r '.milestone.number // "" | tostring' "$tmp/pr")
+          pr_open=$(jq -r 'if .state == "open" then 1 else 0 end' "$tmp/pr")
+          read -r reason_count reason < <(jq -r '
+            [(.body // "") | split("\n")[] | select(test("^Release reason: \\((a|b|c)\\)\\s*$"))
+              | capture("^Release reason: \\((?<r>[abc])\\)").r]
+            | "\(length) \(.[0] // "-")"' "$tmp/pr")
+          [[ $reason_count =~ ^[0-9]+$ ]] || fail "Could not read the description of pull request $PR."
+
+          # The merge base of the pull request's base and head.
+          get compare "repos/$REPO/compare/$base_sha...$head_sha" "the merge base of pull request $PR" ||
+            fail "Could not read the merge base of pull request $PR (HTTP 404)."
+          merge_base=$(jq -r '.merge_base_commit.sha // ""' "$tmp/compare")
+          [[ $merge_base =~ ^[0-9a-f]{40}$ ]] || fail "Could not read the merge base of pull request $PR."
+
+          # The version in the version file at a commit, into $version: returns 1 when the file is
+          # missing there, fails the job when it holds no SemVer version at version-path. (Not
+          # called in a subshell, so that fail stops the job.)
+          file_path=$(jq -rn --arg p "$VERSION_FILE" '$p | ltrimstr("./") | split("/") | map(@uri) | join("/")')
+          version_at() {
+            local sha=$1 where=$2 file
+            file=version-${where// /-}
+            get "$file" "repos/$REPO/contents/$file_path?ref=$sha" "$VERSION_FILE at the $where" application/vnd.github.raw+json || return 1
+            version=$(jq -r "($VERSION_PATH) | strings" "$tmp/$file" 2> /dev/null) || version=
+            [[ $version =~ $semver ]] || fail "The value at $VERSION_PATH in $VERSION_FILE at the $where ($sha) is not a SemVer version X.Y.Z or X.Y.Z-pre.N."
+          }
+          if ! version_at "$merge_base" "merge base"; then
+            echo "$VERSION_FILE is missing at the merge base: not a release pull request"
+            exit 0
+          fi
+          old=$version
+          version_at "$head_sha" head || fail "The version file $VERSION_FILE is missing at the head ($head_sha)."
+          new=$version
+          if [ "$(semver_cmp "$new" "$old")" != 1 ]; then
+            echo "version $old at the merge base, $new at the head: not a release pull request"
+            exit 0
+          fi
+          echo "release pull request: version $old at the merge base, $new at the head"
+          core=${new%%-*}
+          pre=0
+          [[ $new == *-* ]] && pre=1
+          want="${TAG_PREFIX}v$core"
+
+          # 1. The milestone, read through the API.
+          milestone_ok=0
+          if [ -z "$milestone_number" ]; then
+            errors+=("This pull request has no milestone: set the milestone $want, then rerun this check or edit the pull request.")
+          elif ! [[ $milestone_number =~ ^[0-9]+$ ]]; then
+            fail "Could not read the milestone of pull request $PR."
+          else
+            get milestone "repos/$REPO/milestones/$milestone_number" "milestone $milestone_number" ||
+              fail "Could not read milestone $milestone_number (HTTP 404)."
+            if jq -e --arg want "$want" '.title == $want' "$tmp/milestone" > /dev/null; then
+              milestone_ok=1
+              open_items=$(jq -r '.open_issues' "$tmp/milestone")
+              closed_items=$(jq -r '.closed_issues' "$tmp/milestone")
+              [[ $open_items =~ ^[0-9]+$ && $closed_items =~ ^[0-9]+$ ]] || fail "Could not read the counts of milestone $want."
+            else
+              errors+=("This pull request's milestone is not titled exactly $want: set the milestone $want, then rerun this check or edit the pull request.")
+            fi
+          fi
+
+          # 2. Exactly one reason line.
+          if [ "$reason_count" = 0 ]; then
+            errors+=("The description has no reason line: add exactly one line 'Release reason: (a)' (a fix users rely on or a security fix), 'Release reason: (b)' (a complete milestone) or 'Release reason: (c)' (30 days without a release).")
+            reason=-
+          elif [ "$reason_count" != 1 ]; then
+            errors+=("The description has $reason_count lines 'Release reason: (x)': keep exactly one.")
+            reason=-
+          fi
+
+          # 4. and 5. Only for a version without a pre-release suffix.
+          if [ "$pre" = 0 ] && [ "$reason" != - ]; then
+            # The release tags <tag-prefix>vX.Y.Z, page by page.
+            ref_prefix=$(jq -rn --arg p "${TAG_PREFIX}v" '$p | @uri')
+            : > "$tmp/refs"
+            for ((page = 1; ; page++)); do
+              get "refs-$page" "repos/$REPO/git/matching-refs/tags/$ref_prefix?per_page=100&page=$page" "the tags" ||
+                fail "Could not read the tags (HTTP 404)."
+              jq -c '.[]' "$tmp/refs-$page" >> "$tmp/refs"
+              [ "$(jq 'length' "$tmp/refs-$page")" -ge 100 ] || break
+            done
+            # The latest release tag by version, as "name sha type major minor patch".
+            jq -rs --arg p "refs/tags/${TAG_PREFIX}v" '
+              [.[] | select(.ref | startswith($p))
+                | (.ref | ltrimstr($p)) as $v
+                | select($v | test("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"))
+                | { name: (.ref | ltrimstr("refs/tags/")), sha: .object.sha, type: .object.type,
+                    v: ($v | split(".") | map(tonumber)) }]
+              | sort_by(.v)
+              | if length == 0 then "-" else
+                  (last | "\(.name) \(.sha) \(.type) \(.v | join(" "))")
+                end' "$tmp/refs" > "$tmp/release-tags"
+            read -r latest latest_sha latest_type lma lmi lpa < "$tmp/release-tags"
+            # The UTC day of a tag into $day: tagger date if annotated, committer date if lightweight.
+            tag_day() {
+              local name=$1 sha=$2 type=$3 when
+              [[ $sha =~ ^[0-9a-f]{40}$ ]] || fail "Could not read the tag $name."
+              if [ "$type" = tag ]; then
+                get "tag-$sha" "repos/$REPO/git/tags/$sha" "the tag $name" || fail "Could not read the tag $name (HTTP 404)."
+                when=$(jq -r '.tagger.date // ""' "$tmp/tag-$sha")
+              else
+                get "tag-$sha" "repos/$REPO/git/commits/$sha" "the commit of the tag $name" || fail "Could not read the commit of the tag $name (HTTP 404)."
+                when=$(jq -r '.committer.date // ""' "$tmp/tag-$sha")
+              fi
+              day=$(day_of "$when") || fail "Could not read the time of the tag $name."
+            }
+            IFS=. read -r nma nmi npa <<< "$core"
+            case "$reason" in
+              a)
+                if [ "$latest" = - ]; then
+                  errors+=("Release reason (a) is for a patch of the latest release tag, and there is no release tag ${TAG_PREFIX}vX.Y.Z yet: give reason (b).")
+                elif [ "$(num_cmp "$nma" "$lma")" != 0 ] || [ "$(num_cmp "$nmi" "$lmi")" != 0 ] || [ "$(num_cmp "$npa" "$lpa")" != 1 ]; then
+                  errors+=("Release reason (a) is for a patch: $new is not a patch of the latest release tag $latest. Release $lma.$lmi.$((lpa + 1)) or a later patch, or give reason (b) or (c).")
+                fi ;;
+              b)
+                if [ "$milestone_ok" = 1 ]; then
+                  open_besides=$((open_items - pr_open))
+                  closed_besides=$((closed_items - (1 - pr_open)))
+                  if [ "$open_besides" -gt 0 ]; then
+                    errors+=("Release reason (b) needs a complete milestone: $want has $open_besides open item(s) besides this pull request. Close them or move them to another milestone, then rerun this check.")
+                  fi
+                  if [ "$closed_besides" -lt 1 ]; then
+                    errors+=("Release reason (b) needs at least one closed item in the milestone $want besides this pull request, and it has none.")
+                  fi
+                fi ;;
+              c)
+                if [ "$latest" = - ]; then
+                  errors+=("Release reason (c) needs a release tag ${TAG_PREFIX}vX.Y.Z at least 30 days old, and there is no release tag yet: give reason (b).")
+                else
+                  tag_day "$latest" "$latest_sha" "$latest_type"
+                  latest_day=$day
+                  if [ $((today - latest_day)) -lt 30 ]; then
+                    errors+=("Release reason (c) needs 30 days without a release: the latest release tag $latest is $((today - latest_day)) UTC days old ($(day_name "$latest_day")). Wait until $(day_name $((latest_day + 30))) or give another reason.")
+                  fi
+                fi ;;
+            esac
+          fi
+
+          if [ "${#errors[@]}" -gt 0 ]; then
+            for e in "${errors[@]}"; do echo "::error::$e"; done
+            exit 1
+          fi
+          line="Release reason: $old → $new, milestone $want, reason ($reason)"
+          if [ "$reason" = b ] && [ "$pre" = 0 ]; then
+            line="$line, $closed_besides closed item(s) besides this pull request"
+          fi
+          echo "$line"
+          echo "- $line" >> "$GITHUB_STEP_SUMMARY"
