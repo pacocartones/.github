@@ -1,0 +1,19 @@
+name: PR description
+
+# This repository's own use of the reusable pr-description check, by local path. edited: a changed
+# description is checked again. synchronize: a check belongs to the head commit, so a new head
+# needs its own run, or a required check would wait for ever.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  pr-description:
+    permissions:
+      pull-requests: read
+    uses: ./.github/workflows/pr-description.yml
+    with:
+      # The second maintainer's login, so their pull requests are checked too.
+      extra-logins: LeonMAG
