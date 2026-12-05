@@ -1,0 +1,120 @@
+name: PR description
+
+# Reusable, for pull_request events with the types opened, edited, synchronize and reopened.
+# Fails a maintainer's pull request while its description carries an AI footer: a "Generated
+# with/by <tool>" line or a "Co-authored-by: <AI tool or agent>" trailer. The maintainer is the
+# pull request author whose numeric account id equals `maintainer-id` (a renamed account keeps its
+# id), or whose login equals `maintainer-login` or one of the `extra-logins` (compared
+# case-insensitively), as in rule 4 of commit-policy.yml. Any other pull request passes at once:
+# outside contributors keep their own attribution choices, as in rule 2 of commit-policy.yml.
+# Permissions: pull-requests: read, to read the description. No checkout, no code from the pull
+# request runs.
+# Why it reads through the API: ai-footer-strip.yml removes such a footer by editing the body with
+# GITHUB_TOKEN, and an edit made with GITHUB_TOKEN starts no new run, while a rerun reads the old
+# event. So the event's body may still hold a footer that is gone. The check reads the current
+# description with `gh api` (never from the event) up to 4 times, 10 seconds apart, and passes at
+# the first read without a footer; it fails when every read had one, and when no read worked
+# (it never passes unread). The body goes only into a file under $RUNNER_TEMP: it is never
+# printed, and gh's output and errors stay in files.
+# tests/pr-description.test.mjs runs the check script below as it is written here.
+on:
+  workflow_call:
+    inputs:
+      maintainer-login:
+        description: The maintainer's GitHub login. A pull request is the maintainer's when its author has this login (compared case-insensitively), the maintainer-id or one of the extra-logins.
+        type: string
+        default: pacocartones
+      maintainer-id:
+        description: The maintainer's numeric GitHub account id. A pull request whose author has exactly this id is the maintainer's even after a rename of the login. Empty leaves only the logins.
+        type: string
+        default: '253313177'
+      extra-logins:
+        description: Space-separated GitHub logins of more maintainers (compared case-insensitively), whose pull requests are checked too. Default empty.
+        type: string
+        default: ''
+      runner:
+        description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
+        type: string
+        default: '"ubuntu-latest"'
+
+permissions: {}
+
+jobs:
+  check:
+    name: PR description
+    runs-on: ${{ github.event.repository.private && github.event_name != 'pull_request_target' && fromJSON(inputs.runner) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Check the description for an AI footer
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+          AUTHOR_ID: ${{ github.event.pull_request.user.id }}
+          MAINTAINER_LOGIN: ${{ inputs.maintainer-login }}
+          MAINTAINER_ID: ${{ inputs.maintainer-id }}
+          EXTRA_LOGINS: ${{ inputs.extra-logins }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          if [ -z "${PR:-}" ]; then
+            echo "not a pull request: nothing to check"
+            exit 0
+          fi
+          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+          # The maintainer: the author's numeric id equals MAINTAINER_ID, or the author's login
+          # equals MAINTAINER_LOGIN or one of EXTRA_LOGINS, in any case.
+          maintainer=0
+          author_l=$(lower "${AUTHOR_LOGIN:-}")
+          if [ -n "${MAINTAINER_ID:-}" ] && [ -n "${AUTHOR_ID:-}" ] && [ "$AUTHOR_ID" = "$MAINTAINER_ID" ]; then
+            maintainer=1
+          elif [ -n "$author_l" ]; then
+            read -r -a logins <<< "${MAINTAINER_LOGIN:-} ${EXTRA_LOGINS:-}"
+            for login in "${logins[@]}"; do
+              if [ "$(lower "$login")" = "$author_l" ]; then maintainer=1; fi
+            done
+          fi
+          if [ "$maintainer" = 0 ]; then
+            echo "not a maintainer pull request: not checked"
+            exit 0
+          fi
+
+          # The AI footer, matched case-insensitively anywhere in the description.
+          footer='generated (with|by) \[?(claude|chatgpt|copilot|codex|gemini|cursor|an? ai)|co-authored-by:[[:space:]]*(claude|gpt|chatgpt|copilot|codebuff|gemini|cursor|aider|devin|codex|anthropic|openai|agent:)'
+
+          # The current description, read through the API, never from the event: ai-footer-strip
+          # edits the body with GITHUB_TOKEN, which starts no new run, and a rerun reads the old
+          # event. Up to 4 reads, PAUSE seconds apart (10 by default; the tests set 0), until one
+          # has no footer. The body stays in a file and is never printed.
+          pause=${PAUSE:-10}
+          [[ $pause =~ ^[0-9]+$ ]] || pause=10
+          tmp=$RUNNER_TEMP/pr-description
+          mkdir -p "$tmp"
+          read_ok=0
+          for attempt in 1 2 3 4; do
+            if [ "$attempt" -gt 1 ]; then sleep "$pause"; fi
+            if gh api "repos/$REPO/pulls/$PR" --jq '.body // ""' > "$tmp/body" 2> "$tmp/err"; then
+              read_ok=$((read_ok + 1))
+              if ! grep -Eiq -- "$footer" "$tmp/body"; then
+                echo "pull request description: ok"
+                exit 0
+              fi
+              echo "read $attempt: the description has an AI footer"
+            else
+              echo "read $attempt: could not read the description"
+            fi
+          done
+          if [ "$read_ok" = 0 ]; then
+            echo "::error title=PR description::The description of pull request $PR could not be read (4 tries). Rerun this check."
+          else
+            echo "::error title=PR description::The description has an AI footer (a 'Generated with/by' line or an AI 'Co-authored-by' trailer): remove it. Editing the description reruns this check."
+          fi
+          exit 1

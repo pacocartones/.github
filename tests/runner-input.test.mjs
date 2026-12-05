@@ -1,10 +1,10 @@
-// The runner input of verify.yml, commit-policy.yml, not-blocked.yml, ai-footer-strip.yml and release-reason.yml:
+// The runner input of verify.yml, commit-policy.yml, not-blocked.yml, ai-footer-strip.yml, release-reason.yml and pr-description.yml:
 //   (a) each declares `runner` (type string) with the default '"ubuntu-latest"', which parses as JSON;
 //   (b) each job's runs-on is exactly the guarded expression, so a public repository and any
 //       pull_request_target run always get ubuntu-latest whatever the input says;
 //   (c) every run step uses bash, through job defaults or its own shell (a Windows runner defaults to PowerShell);
 //   (d) the example values in the README parse as JSON;
-//   (e) no caller workflow here (all public) passes `runner`, and none of the five is triggered by,
+//   (e) no caller workflow here (all public) passes `runner`, and none of the six is triggered by,
 //       or documented for, pull_request_target.
 // Plain line parsing, like workflow-policy.test.mjs.
 import { test } from 'node:test';
@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIR = join(ROOT, '.github/workflows');
 const read = (name) => readFileSync(join(DIR, name), 'utf8').replace(/\r\n/g, '\n');
-const WITH_RUNNER = ['verify.yml', 'commit-policy.yml', 'not-blocked.yml', 'ai-footer-strip.yml', 'release-reason.yml'];
+const WITH_RUNNER = ['verify.yml', 'commit-policy.yml', 'not-blocked.yml', 'ai-footer-strip.yml', 'release-reason.yml', 'pr-description.yml'];
 const RUNS_ON = "${{ github.event.repository.private && github.event_name != 'pull_request_target' && fromJSON(inputs.runner) || 'ubuntu-latest' }}";
 const README = readFileSync(join(ROOT, 'README.md'), 'utf8').replace(/\r\n/g, '\n');
 const indent = (line) => line.match(/^ */)[0].length;
