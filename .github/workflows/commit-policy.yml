@@ -110,7 +110,7 @@ jobs:
           fi
 
           # The alternatives of footer= in pr-description.yml, plus 🤖, which a commit message may not carry (tests/commit-policy.test.mjs ties them).
-          ai_pattern='generated (with|by) \[?(claude|chatgpt|copilot|codex|gemini|cursor|an? ai)|co-authored-by:[[:space:]]*(claude|gpt|chatgpt|copilot|codebuff|gemini|cursor|aider|devin|codex|anthropic|openai|agent:)|🤖'
+          ai_pattern='generated (with|by):?[[:space:]]+[_*[]*(claude|chatgpt|copilot|codex|gemini|cursor|an? ai)|co-authored-by:[[:space:]]*(claude|gpt|chatgpt|copilot|codebuff|gemini|cursor|aider|devin|codex|anthropic|openai|agent:)|🤖'
           lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
           name_l="$(lower "$MAINTAINER_NAME")"
           login_l="$(lower "$MAINTAINER_LOGIN")"
