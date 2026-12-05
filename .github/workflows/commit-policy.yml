@@ -16,11 +16,12 @@ name: Commit policy
 #     vX.Y.Z segment, or release/vX.Y.Z; plus the shared exemptions bot/*, codex-security/arp_* and
 #     changeset-release/main, which exist only where a tool uses them). Branches in forks are not
 #     checked; Dependabot's dependabot/* branches are exempt when Dependabot opened them.
-#  4. A pull request opened by the maintainer has a title that matches `title-pattern`. The
+#  4. A pull request opened by a maintainer has a title that matches `title-pattern`. A
 #     maintainer is the pull request author whose numeric account id (.pull_request.user.id) equals
-#     `maintainer-id`, so a renamed account still counts, or whose login equals `maintainer-login`
-#     (compared case-insensitively); with an empty `maintainer-id`, or no id in the event, only the
-#     login decides. The pattern is by default a Conventional Commits header with a type of the default
+#     `maintainer-id` or one of the space-separated `extra-ids`, so a renamed account still counts,
+#     or whose login equals `maintainer-login` or one of the space-separated `extra-logins`
+#     (compared case-insensitively); with no id to compare, or no id in the event, only the logins
+#     decide. The pattern is by default a Conventional Commits header with a type of the default
 #     branch-pattern, an optional (scope), an optional ! and ": <subject>". Other authors (outside
 #     contributors, Dependabot, Apps) are not checked. The title is read from the event file, so a
 #     rerun reads the old title: the caller runs on `edited` for a corrected title.
@@ -47,6 +48,14 @@ on:
         description: The maintainer's numeric GitHub account id. For the title check (rule 4) a pull request whose author has exactly this id is the maintainer's even after a rename of the login. Empty leaves only maintainer-login.
         type: string
         default: '253313177'
+      extra-logins:
+        description: Space-separated GitHub logins of more maintainers (compared case-insensitively). For the title check (rule 4) a pull request by one of them is a maintainer's. Default empty.
+        type: string
+        default: ''
+      extra-ids:
+        description: Space-separated numeric GitHub account ids of more maintainers. For the title check (rule 4) a pull request whose author has exactly one of these ids is a maintainer's, even after a rename of the login. Default empty.
+        type: string
+        default: ''
       branch-pattern:
         description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z), plus the shared exemptions for tool branches (bot/*, codex-security/arp_<hex32>, changeset-release/main).
         type: string
@@ -96,6 +105,8 @@ jobs:
           MAINTAINER_EMAIL: ${{ inputs.maintainer-email }}
           MAINTAINER_LOGIN: ${{ inputs.maintainer-login }}
           MAINTAINER_ID: ${{ inputs.maintainer-id }}
+          EXTRA_LOGINS: ${{ inputs.extra-logins }}
+          EXTRA_IDS: ${{ inputs.extra-ids }}
           BRANCH_PATTERN: ${{ inputs.branch-pattern }}
           MAINTAINER_PATTERNS: ${{ inputs.maintainer-patterns }}
           EXTRA_IDENTITIES: ${{ inputs.extra-identities }}
@@ -110,7 +121,7 @@ jobs:
           fi
 
           # The alternatives of footer= in pr-description.yml, plus 🤖, which a commit message may not carry (tests/commit-policy.test.mjs ties them).
-          ai_pattern='generated (with|by):?[[:space:]]+[_*[]*(claude|chatgpt|copilot|codex|gemini|cursor|an? ai)|co-authored-by:[[:space:]]*(claude|gpt|chatgpt|copilot|codebuff|gemini|cursor|aider|devin|codex|anthropic|openai|agent:)|🤖'
+          ai_pattern='generated (with|by):?[[:space:]]+[_*[]*(claude|chatgpt|copilot|codex|gemini|cursor|an? ai)([^a-z0-9]|$)|co-authored-by:[[:space:]]*(claude|gpt|chatgpt|copilot|codebuff|gemini|cursor|aider|devin|codex|anthropic|openai|agent:)|🤖'
           lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
           name_l="$(lower "$MAINTAINER_NAME")"
           login_l="$(lower "$MAINTAINER_LOGIN")"
@@ -193,17 +204,25 @@ jobs:
           fi
 
           # The title is read from the event file, never pasted into this script; a pull request opened
-          # by the maintainer must match TITLE_PATTERN as one string. The maintainer is the author whose
-          # numeric id equals MAINTAINER_ID (a renamed account keeps its id) or whose login equals the
-          # maintainer login (any case); an empty MAINTAINER_ID or an event without an id leaves the login.
+          # by a maintainer must match TITLE_PATTERN as one string. A maintainer is the author whose
+          # numeric id equals MAINTAINER_ID or one of EXTRA_IDS (a renamed account keeps its id), or whose
+          # login equals the maintainer login or one of EXTRA_LOGINS (any case); with no id to compare, or
+          # an event without an id, only the logins decide.
           if [ -n "${TITLE_PATTERN:-}" ] && [ -f "${GITHUB_EVENT_PATH:-}" ]; then
             pr_author="$(jq -r '.pull_request.user.login // empty' "$GITHUB_EVENT_PATH")"
             pr_author_id="$(jq -r '.pull_request.user.id // empty' "$GITHUB_EVENT_PATH")"
             by_maintainer=0
-            if [ -n "${MAINTAINER_ID:-}" ] && [ -n "$pr_author_id" ] && [ "$pr_author_id" = "$MAINTAINER_ID" ]; then
-              by_maintainer=1
-            elif [ -n "$pr_author" ] && [ "$(lower "$pr_author")" = "$login_l" ]; then
-              by_maintainer=1
+            if [ -n "$pr_author_id" ]; then
+              read -r -a ids <<< "${MAINTAINER_ID:-} ${EXTRA_IDS:-}"
+              for id in "${ids[@]}"; do
+                if [ "$id" = "$pr_author_id" ]; then by_maintainer=1; fi
+              done
+            fi
+            if [ "$by_maintainer" -eq 0 ] && [ -n "$pr_author" ]; then
+              read -r -a logins <<< "${MAINTAINER_LOGIN:-} ${EXTRA_LOGINS:-}"
+              for login in "${logins[@]}"; do
+                if [ "$(lower "$login")" = "$(lower "$pr_author")" ]; then by_maintainer=1; fi
+              done
             fi
             if [ "$by_maintainer" -eq 1 ]; then
               pr_title="$(jq -r '.pull_request.title // empty' "$GITHUB_EVENT_PATH")"

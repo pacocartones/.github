@@ -10,4 +10,4 @@ Only the latest release (the highest `vX.Y.Z` tag), or the default branch until 
 
 To report a security issue, please use [GitHub private vulnerability reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately): open the repository's **Security** tab and choose **Report a vulnerability**. Include a description of the issue, the steps you took to create the issue, affected versions, and, if known, mitigations for the issue. Do not open a public issue. You should get a first answer within 3 working days (best effort). If the issue is confirmed as a vulnerability, we will open a Security Advisory. This project follows a 90 day disclosure timeline.
 
-Private repositories have no reporting form: collaborators tell the maintainer directly.
+Private repositories have no reporting form: collaborators tell [a maintainer](https://github.com/pacocartones/.github/blob/main/MAINTAINERS.md) directly.
