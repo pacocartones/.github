@@ -33,10 +33,10 @@ const OWNER_REPO = 'pacocartones/.github';
 
 /** The public repositories checked, and the reusable workflows each must call. */
 export const REPOS = [
-  { name: 'free-llm-api-hub', url: 'https://github.com/pacocartones/free-llm-api-hub.git', required: ['commit-policy', 'not-blocked'] },
+  { name: 'free-llm-api-hub', url: 'https://github.com/pacocartones/free-llm-api-hub.git', required: ['commit-policy', 'not-blocked', 'release-reason'] },
   {
     name: 'market-data-sanity-checker', url: 'https://github.com/pacocartones/market-data-sanity-checker.git',
-    required: ['ai-footer-strip', 'codeql', 'commit-policy', 'not-blocked'],
+    required: ['ai-footer-strip', 'codeql', 'commit-policy', 'not-blocked', 'release-reason'],
   },
 ];
 
