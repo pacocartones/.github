@@ -1,0 +1,73 @@
+# Reusable. OpenSSF Scorecard for a public repository, called from a workflow of the repository
+# (its triggers, typically push to main, a weekly schedule and branch_protection_rule).
+# Taken from ossf/scorecard-action, examples/scorecard.yml at commit df56f2d (2026-11-24),
+# https://github.com/ossf/scorecard-action, Apache-2.0 (LICENSES/Apache-2.0.txt), as scorecard.yml
+# adopts it: the same job, steps and pins (tests/scorecard-analysis.test.mjs ties the steps to
+# scorecard.yml's). Changed for workflow_call, recorded in THIRD_PARTY.md: no triggers of its own,
+# the caller chooses them; no concurrency, because in a called workflow github.workflow is the
+# caller's name and the example's group would clash with the caller's own, so the caller sets it;
+# and a publish-results input.
+# When publishing, the Scorecard API accepts results only from a workflow that keeps its rules
+# (https://github.com/ossf/scorecard-action#workflow-restrictions): no top-level env or defaults,
+# no workflow-level write permission, id-token: write only in the Scorecard job, a GitHub-hosted
+# Ubuntu runner, and only the steps below. Keep it that way.
+---
+# This workflow uses actions that are not certified by GitHub. They are
+# provided by a third-party and are governed by separate terms of
+# service, privacy policy, and support documentation.
+
+name: 'Scorecard analysis'
+
+'on':
+  workflow_call:
+    inputs:
+      publish-results:
+        description: Publish the results to the Scorecard API (badge and public API). The SARIF is uploaded to code scanning either way.
+        type: boolean
+        default: true
+
+permissions: {}
+# Blocks all cache access. Added to GitHub Actions in September 2026, so
+# some workflow linters may not recognize it yet. See:
+# https://github.com/ossf/scorecard-action#workflow-linters
+cache-mode: none
+
+jobs:
+  analysis:
+    name: 'Scorecard analysis'
+    runs-on: ubuntu-latest
+    # Scorecard only supports the default branch.
+    if: ${{ github.event.repository.default_branch == github.ref_name }}
+    permissions:
+      security-events: write  # Upload SARIF to GitHub code scanning.
+      id-token: write  # Sign results published to api.scorecard.dev.
+
+    steps:
+      - name: 'Checkout code'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 'Run analysis'
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5  # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          publish_results: ${{ inputs.publish-results }}
+          # Fail the step if the Scorecard API rejects the results. See:
+          # https://github.com/ossf/scorecard-action#when-publishing-fails
+          fail_on_publish_error: true
+
+      - name: 'Upload artifact'
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: SARIF file
+          path: results.sarif
+          retention-days: 5
+
+      - name: 'Upload to code scanning'
+        if: ${{ always() }}
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+        with:
+          sarif_file: results.sarif

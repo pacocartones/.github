@@ -7,7 +7,7 @@
 //   4. no workflow uses `pull_request_target` or `workflow_run`;
 //   5. text an outsider controls (pull request or issue title and body, comment body, branch name)
 //      never appears inside a `run:` script; it goes through `env:`;
-//   6. the reusable workflows (all but ci.yml) are `workflow_call` only and require no secrets;
+//   6. the reusable workflows (REUSABLE below) are `workflow_call` only and require no secrets;
 //   7. every runs-on that mentions inputs.runner is exactly the guarded expression of
 //      runner-input.test.mjs, so a public repository or a pull_request_target run always gets ubuntu-latest;
 //   8. no expression (`${{ }}` anywhere, or an `if:` value) holds the body of an event: not even in
@@ -31,7 +31,7 @@ const RUNS_ON = (() => {
   assert.ok(m, 'tests/runner-input.test.mjs defines const RUNS_ON = "...";');
   return m[1];
 })();
-const REUSABLE = ['ai-footer-strip.yml', 'codeql.yml', 'commit-policy.yml', 'labels-sync.yml', 'not-blocked.yml', 'pr-description.yml', 'release-reason.yml', 'verify.yml'];
+const REUSABLE = ['ai-footer-strip.yml', 'ai-trailer-alert.yml', 'codeql.yml', 'commit-policy.yml', 'labels-sync.yml', 'not-blocked.yml', 'pr-description.yml', 'release-reason.yml', 'scorecard-analysis.yml', 'verify.yml'];
 
 const indent = (line) => line.match(/^ */)[0].length;
 const code = (line) => line.replace(/\s+#.*$/, '');
