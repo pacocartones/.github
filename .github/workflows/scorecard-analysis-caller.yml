@@ -1,0 +1,16 @@
+name: Scorecard analysis (reusable)
+
+# Runs the reusable scorecard-analysis.yml here by hand, by local path, so that a maintainer can
+# check on main, before a release tag, that the Scorecard API accepts results published from a
+# called workflow. scorecard.yml stays this repository's own scheduled Scorecard run.
+on:
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  scorecard:
+    permissions:
+      security-events: write
+      id-token: write
+    uses: ./.github/workflows/scorecard-analysis.yml

@@ -1,0 +1,76 @@
+name: AI trailer alert
+
+# Reusable, for push events on the default branch (`push: branches: [main]` in the caller).
+# Notice only, nothing is rewritten: when the commit that landed (github.sha, the head of the
+# push) carries an AI co-author trailer, a "Generated with/by" footer or the robot emoji in its
+# message, the run fails so that the maintainers see it at once and decide whether it needs
+# follow-up. A squash merge can add such a line on its own: GitHub puts the co-authors of the
+# squashed commits into the squash commit's message.
+# The pattern is commit-policy.yml's ai_pattern, the account's one AI footer pattern
+# (tests/ai-trailer-alert.test.mjs ties them byte for byte).
+# Permissions: contents: read, to read the commit through the API. No checkout: the message is
+# read with `gh api` into a file under $RUNNER_TEMP and is never printed; only ids go through env.
+# Up to 3 reads, PAUSE seconds apart (5 by default; the tests set 0); it never passes unread.
+# tests/ai-trailer-alert.test.mjs runs the check script below as it is written here.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
+        type: string
+        default: '"ubuntu-latest"'
+
+permissions: {}
+
+jobs:
+  alert:
+    name: AI trailer alert
+    runs-on: ${{ github.event.repository.private && github.event_name != 'pull_request_target' && fromJSON(inputs.runner) || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    steps:
+      - name: Look for AI attribution in the commit message
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          if ! [[ ${SHA:-} =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=AI trailer alert::No commit to check: the run has no commit SHA."
+            exit 1
+          fi
+          short=${SHA:0:7}
+
+          # The account's AI footer pattern, as in commit-policy.yml, matched case-insensitively.
+          ai_pattern='generated (with|by):?[[:space:]]+[_*[]*(claude|chatgpt|copilot|codex|gemini|cursor|an? ai)|co-authored-by:[[:space:]]*(claude|gpt|chatgpt|copilot|codebuff|gemini|cursor|aider|devin|codex|anthropic|openai|agent:)|🤖'
+
+          # The message, read through the API into a file; gh's output and errors stay in files.
+          pause=${PAUSE:-5}
+          [[ $pause =~ ^[0-9]+$ ]] || pause=5
+          tmp=$RUNNER_TEMP/ai-trailer-alert
+          mkdir -p "$tmp"
+          read_ok=0
+          for attempt in 1 2 3; do
+            if [ "$attempt" -gt 1 ]; then sleep "$pause"; fi
+            if gh api "repos/$REPO/commits/$SHA" --jq '.commit.message' > "$tmp/message" 2> "$tmp/err"; then
+              read_ok=1
+              break
+            fi
+            echo "read $attempt: could not read the commit"
+          done
+          if [ "$read_ok" = 0 ]; then
+            echo "::error title=AI trailer alert::The message of commit $short could not be read (3 tries). Rerun this check."
+            exit 1
+          fi
+          if grep -Eiq -- "$ai_pattern" "$tmp/message"; then
+            echo "::error title=AI attribution on the default branch::$short landed with an AI trailer or footer in its message. Nothing was changed; decide whether it needs follow-up."
+            exit 1
+          fi
+          echo "no AI attribution in $short"

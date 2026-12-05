@@ -1,0 +1,16 @@
+name: AI trailer alert
+
+# This repository's own use of the reusable ai-trailer-alert check, by local path: after each
+# push to main it flags an AI trailer or footer in the commit that landed (a squash merge can
+# add one on its own).
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  alert:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ai-trailer-alert.yml
