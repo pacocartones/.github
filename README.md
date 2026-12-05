@@ -3,7 +3,7 @@
 Default community health files and reusable GitHub Actions workflows for [@pacocartones](https://github.com/pacocartones)' repositories. One change here reaches every repository that uses them.
 
 - [Community health files](#community-health-files)
-- [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip), [not-blocked](#not-blocked), [release-reason](#release-reason), [runner input](#runner-input)
+- [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip), [not-blocked](#not-blocked), [pr-description](#pr-description), [release-reason](#release-reason), [runner input](#runner-input)
 - [Pinning by SHA](#pinning-by-sha)
 - [Security rules](#security-rules)
 - [Releases](#releases)
@@ -36,7 +36,7 @@ Each workflow runs on `workflow_call` only, grants nothing at the top (`permissi
 
 In the examples, replace `<sha>` with the full commit SHA of a release tag of this repository (see [Pinning by SHA](#pinning-by-sha)). A check's name is `<caller job> / <job name>`: the caller's job `name` (its id, when it has none), then the name of the job in the reusable workflow, for example `commit-policy / Commit policy`.
 
-`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked` and `release-reason` also take a `runner` input, for private repositories only: see [Runner input](#runner-input).
+`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked`, `pr-description` and `release-reason` also take a `runner` input, for private repositories only: see [Runner input](#runner-input).
 
 ### verify
 
@@ -252,6 +252,32 @@ jobs:
     uses: pacocartones/.github/.github/workflows/not-blocked.yml@<sha> # vX.Y.Z
 ```
 
+### pr-description
+
+[`.github/workflows/pr-description.yml`](.github/workflows/pr-description.yml): fails a maintainer's pull request while its description carries an AI footer: a "Generated with/by <tool>" line or a `Co-authored-by:` trailer of an AI tool or agent, matched case-insensitively. Any other pull request passes at once with "not a maintainer pull request: not checked": outside contributors keep their own attribution choices, as in [commit-policy](#commit-policy).
+
+The maintainer is the pull request's author whose numeric account id equals `maintainer-id` (default `253313177`), so a renamed account still counts, or whose login equals `maintainer-login` (default `pacocartones`) or one of the space-separated `extra-logins` (default empty), compared case-insensitively.
+
+No checkout: it reads the current description through the API, never from the event, because [ai-footer-strip](#ai-footer-strip) removes a footer by editing the description with `GITHUB_TOKEN`, which starts no new run, and a rerun reads the old event. It reads up to 4 times, 10 seconds apart, and passes at the first read without a footer. It fails when every read had one (editing the description reruns it) and when no read worked: it never passes unread. Inputs: `maintainer-login`, `maintainer-id`, `extra-logins` and [`runner`](#runner-input). Its check name in the caller is `<job id> / PR description`.
+
+Permissions: `pull-requests: read`.
+
+```yaml
+# .github/workflows/pr-description.yml in the calling repository
+name: PR description
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions: {}
+jobs:
+  pr-description:
+    permissions:
+      pull-requests: read
+    uses: pacocartones/.github/.github/workflows/pr-description.yml@<sha> # vX.Y.Z
+```
+
+`edited` checks a changed description again; `synchronize` gives each new head commit its own run, so a required check never waits for ever.
+
 ### release-reason
 
 [`.github/workflows/release-reason.yml`](.github/workflows/release-reason.yml): on a release pull request, checks that it is in the milestone of the version it releases and says why. A pull request is a release pull request when the version in the caller's version file is higher at its head than at its merge base with the base branch; any other pull request passes with "not a release pull request". It does not depend on the branch name.
@@ -290,7 +316,7 @@ jobs:
 
 ### Runner input
 
-`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked` and `release-reason` take one more input, `runner`, so a private repository of the account can run them on the maintainer's own runner when its GitHub-hosted minutes run out. It is a JSON value for `runs-on`, in one of two shapes:
+`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked`, `pr-description` and `release-reason` take one more input, `runner`, so a private repository of the account can run them on the maintainer's own runner when its GitHub-hosted minutes run out. It is a JSON value for `runs-on`, in one of two shapes:
 
 - a JSON string: `"ubuntu-latest"` (the default, written `'"ubuntu-latest"'` in YAML);
 - a JSON array of labels: `["self-hosted","windows"]`.
@@ -360,13 +386,13 @@ Maintainers and governance: [MAINTAINERS.md](MAINTAINERS.md), [GOVERNANCE.md](GO
 
 ## Developing this repository
 
-[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow, the tests through the local `verify.yml`, and CodeQL (`javascript-typescript`) through the local `codeql.yml`. [`commit-policy-caller.yml`](.github/workflows/commit-policy-caller.yml) runs the local `commit-policy.yml` on every pull request, and again when its title is edited, without the other jobs; its check is still `Commit policy / Commit policy`. [`ai-footer-caller.yml`](.github/workflows/ai-footer-caller.yml) runs the local `ai-footer-strip.yml` on this repository's issues, pull request descriptions, comments and reviews, and [`not-blocked-caller.yml`](.github/workflows/not-blocked-caller.yml) the local `not-blocked.yml`. [`callers-check.yml`](.github/workflows/callers-check.yml) runs the weekly check of the callers ([Pinning by SHA](#pinning-by-sha)), never on a pull request. [`scorecard.yml`](.github/workflows/scorecard.yml) runs OpenSSF Scorecard on pushes to `main`, weekly and on branch-protection changes. [`.github/actionlint.yaml`](.github/actionlint.yaml) lets actionlint accept the top-level `cache-mode` key in that file only, until actionlint knows it.
+[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow, the tests through the local `verify.yml`, and CodeQL (`javascript-typescript`) through the local `codeql.yml`. [`commit-policy-caller.yml`](.github/workflows/commit-policy-caller.yml) runs the local `commit-policy.yml` on every pull request, and again when its title is edited, without the other jobs; its check is still `Commit policy / Commit policy`. [`ai-footer-caller.yml`](.github/workflows/ai-footer-caller.yml) runs the local `ai-footer-strip.yml` on this repository's issues, pull request descriptions, comments and reviews, [`not-blocked-caller.yml`](.github/workflows/not-blocked-caller.yml) the local `not-blocked.yml`, and [`pr-description-caller.yml`](.github/workflows/pr-description-caller.yml) the local `pr-description.yml`, with the second maintainer's login in `extra-logins`. [`callers-check.yml`](.github/workflows/callers-check.yml) runs the weekly check of the callers ([Pinning by SHA](#pinning-by-sha)), never on a pull request. [`scorecard.yml`](.github/workflows/scorecard.yml) runs OpenSSF Scorecard on pushes to `main`, weekly and on branch-protection changes. [`.github/actionlint.yaml`](.github/actionlint.yaml) lets actionlint accept the top-level `cache-mode` key in that file only, until actionlint knows it.
 
 ```bash
 npm test
 ```
 
-[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs) and [`tests/release-reason.test.mjs`](tests/release-reason.test.mjs) run the scripts of `ai-footer-strip.yml` and `release-reason.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, the runner input, the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
+[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs), [`tests/release-reason.test.mjs`](tests/release-reason.test.mjs) and [`tests/pr-description.test.mjs`](tests/pr-description.test.mjs) run the scripts of `ai-footer-strip.yml`, `release-reason.yml` and `pr-description.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, the runner input, the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
 
 ```bash
 go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
