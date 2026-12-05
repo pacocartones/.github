@@ -3,7 +3,7 @@
 Default community health files and reusable GitHub Actions workflows for [@pacocartones](https://github.com/pacocartones)' repositories. One change here reaches every repository that uses them.
 
 - [Community health files](#community-health-files)
-- [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip), [not-blocked](#not-blocked), [pr-description](#pr-description), [release-reason](#release-reason), [runner input](#runner-input)
+- [Reusable workflows](#reusable-workflows): [verify](#verify), [commit-policy](#commit-policy), [codeql](#codeql), [labels-sync](#labels-sync), [ai-footer-strip](#ai-footer-strip), [not-blocked](#not-blocked), [pr-description](#pr-description), [release-reason](#release-reason), [ai-trailer-alert](#ai-trailer-alert), [scorecard-analysis](#scorecard-analysis), [runner input](#runner-input)
 - [Pinning by SHA](#pinning-by-sha)
 - [Security rules](#security-rules)
 - [Releases](#releases)
@@ -36,7 +36,7 @@ Each workflow runs on `workflow_call` only, grants nothing at the top (`permissi
 
 In the examples, replace `<sha>` with the full commit SHA of a release tag of this repository (see [Pinning by SHA](#pinning-by-sha)). A check's name is `<caller job> / <job name>`: the caller's job `name` (its id, when it has none), then the name of the job in the reusable workflow, for example `commit-policy / Commit policy`.
 
-`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked`, `pr-description` and `release-reason` also take a `runner` input, for private repositories only: see [Runner input](#runner-input).
+`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked`, `pr-description`, `release-reason` and `ai-trailer-alert` also take a `runner` input, for private repositories only: see [Runner input](#runner-input).
 
 ### verify
 
@@ -314,9 +314,72 @@ jobs:
       version-file: package.json
 ```
 
+### ai-trailer-alert
+
+[`.github/workflows/ai-trailer-alert.yml`](.github/workflows/ai-trailer-alert.yml), for pushes to the default branch: fails when the commit that landed (`github.sha`, the head of the push) has an AI co-author trailer, a "Generated with/by" footer or the robot emoji 🤖 in its message, so that the maintainers see it at once. It only gives notice: nothing is rewritten, reverted or blocked. A squash merge can add such a line on its own, because GitHub puts the co-authors of the squashed commits into the squash commit's message.
+
+- The pattern is [commit-policy](#commit-policy)'s, the same footers plus the emoji, matched case-insensitively; outside contributors' attribution counts too, since the run only reports.
+- No checkout: it reads the message with `gh api` into a file under `$RUNNER_TEMP`, up to 3 times, 5 seconds apart, and never prints it. When no read works the run fails: it never passes unread.
+- Only the commit at the head of the push is read, not every commit of a push.
+- Inputs: [`runner`](#runner-input) only. Its check name in the caller is `<job id> / AI trailer alert`.
+
+Permissions: `contents: read`.
+
+```yaml
+# .github/workflows/ai-trailer-alert.yml in the calling repository
+name: AI trailer alert
+on:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  alert:
+    permissions:
+      contents: read
+    uses: pacocartones/.github/.github/workflows/ai-trailer-alert.yml@<sha> # vX.Y.Z
+```
+
+### scorecard-analysis
+
+[`.github/workflows/scorecard-analysis.yml`](.github/workflows/scorecard-analysis.yml): [OpenSSF Scorecard](https://github.com/ossf/scorecard-action) for a public repository, publishing the results to the Scorecard API (badge and public API) and uploading the SARIF to code scanning. Its job and steps are those of [`scorecard.yml`](.github/workflows/scorecard.yml), the copy of ossf/scorecard-action's example kept here (see [`THIRD_PARTY.md`](THIRD_PARTY.md)); the caller chooses the triggers and sets `concurrency`.
+
+- It runs only on the repository's default branch (other refs skip the job), with `cache-mode: none`, and fails when the Scorecard API rejects the results (`fail_on_publish_error`).
+- When publishing, the Scorecard API accepts results only from a workflow that keeps its [workflow restrictions](https://github.com/ossf/scorecard-action#workflow-restrictions): no top-level `env` or `defaults` and no workflow-level write permission in the calling workflow, and `id-token: write` only in the job that calls this one.
+- Not for private repositories: they cannot publish, and they need other permissions.
+- No `runner` input: Scorecard runs only on GitHub-hosted Ubuntu runners. Its check name in the caller is `<job id> / Scorecard analysis`.
+
+| Input | Default | Description |
+|---|---|---|
+| `publish-results` | `true` | Publish the results to the Scorecard API. `false` keeps the upload to code scanning only. |
+
+Permissions: `security-events: write`, `id-token: write`.
+
+```yaml
+# .github/workflows/scorecard.yml in the calling repository
+name: OpenSSF Scorecard
+on:
+  branch_protection_rule:
+  schedule:
+    - cron: '15 14 * * 0'
+  push:
+    branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions: {}
+jobs:
+  scorecard:
+    permissions:
+      security-events: write
+      id-token: write
+    uses: pacocartones/.github/.github/workflows/scorecard-analysis.yml@<sha> # vX.Y.Z
+```
+
+Keep the group name different from any `concurrency` group set inside a called workflow; this one sets none.
+
 ### Runner input
 
-`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked`, `pr-description` and `release-reason` take one more input, `runner`, so a private repository of the account can run them on the maintainer's own runner when its GitHub-hosted minutes run out. It is a JSON value for `runs-on`, in one of two shapes:
+`verify`, `commit-policy`, `ai-footer-strip`, `not-blocked`, `pr-description`, `release-reason` and `ai-trailer-alert` take one more input, `runner`, so a private repository of the account can run them on the maintainer's own runner when its GitHub-hosted minutes run out. It is a JSON value for `runs-on`, in one of two shapes:
 
 - a JSON string: `"ubuntu-latest"` (the default, written `'"ubuntu-latest"'` in YAML);
 - a JSON array of labels: `["self-hosted","windows"]`.
@@ -386,13 +449,13 @@ Maintainers and governance: [MAINTAINERS.md](MAINTAINERS.md), [GOVERNANCE.md](GO
 
 ## Developing this repository
 
-[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow, the tests through the local `verify.yml`, and CodeQL (`javascript-typescript`) through the local `codeql.yml`. [`commit-policy-caller.yml`](.github/workflows/commit-policy-caller.yml) runs the local `commit-policy.yml` on every pull request, and again when its title is edited, without the other jobs; its check is still `Commit policy / Commit policy`. [`ai-footer-caller.yml`](.github/workflows/ai-footer-caller.yml) runs the local `ai-footer-strip.yml` on this repository's issues, pull request descriptions, comments and reviews, [`not-blocked-caller.yml`](.github/workflows/not-blocked-caller.yml) the local `not-blocked.yml`, and [`pr-description-caller.yml`](.github/workflows/pr-description-caller.yml) the local `pr-description.yml`, with the second maintainer's login in `extra-logins`. [`callers-check.yml`](.github/workflows/callers-check.yml) runs the weekly check of the callers ([Pinning by SHA](#pinning-by-sha)), never on a pull request. [`scorecard.yml`](.github/workflows/scorecard.yml) runs OpenSSF Scorecard on pushes to `main`, weekly and on branch-protection changes. [`.github/actionlint.yaml`](.github/actionlint.yaml) lets actionlint accept the top-level `cache-mode` key in that file only, until actionlint knows it.
+[`ci.yml`](.github/workflows/ci.yml) runs on every pull request and push to `main`: [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow, the tests through the local `verify.yml`, and CodeQL (`javascript-typescript`) through the local `codeql.yml`. [`commit-policy-caller.yml`](.github/workflows/commit-policy-caller.yml) runs the local `commit-policy.yml` on every pull request, and again when its title is edited, without the other jobs; its check is still `Commit policy / Commit policy`. [`ai-footer-caller.yml`](.github/workflows/ai-footer-caller.yml) runs the local `ai-footer-strip.yml` on this repository's issues, pull request descriptions, comments and reviews, [`not-blocked-caller.yml`](.github/workflows/not-blocked-caller.yml) the local `not-blocked.yml`, [`pr-description-caller.yml`](.github/workflows/pr-description-caller.yml) the local `pr-description.yml`, with the second maintainer's login in `extra-logins`, and [`ai-trailer-alert-caller.yml`](.github/workflows/ai-trailer-alert-caller.yml) the local `ai-trailer-alert.yml` on every push to `main`. [`scorecard-analysis-caller.yml`](.github/workflows/scorecard-analysis-caller.yml) runs the local `scorecard-analysis.yml` only by hand, to check on `main` that the Scorecard API accepts results published from a called workflow. [`callers-check.yml`](.github/workflows/callers-check.yml) runs the weekly check of the callers ([Pinning by SHA](#pinning-by-sha)), never on a pull request. [`scorecard.yml`](.github/workflows/scorecard.yml) runs OpenSSF Scorecard on pushes to `main`, weekly and on branch-protection changes. [`.github/actionlint.yaml`](.github/actionlint.yaml) lets actionlint accept the top-level `cache-mode` key in that file and in `scorecard-analysis.yml` only, until actionlint knows it.
 
 ```bash
 npm test
 ```
 
-[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs), [`tests/release-reason.test.mjs`](tests/release-reason.test.mjs) and [`tests/pr-description.test.mjs`](tests/pr-description.test.mjs) run the scripts of `ai-footer-strip.yml`, `release-reason.yml` and `pr-description.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, the runner input, the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
+[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs), [`tests/release-reason.test.mjs`](tests/release-reason.test.mjs), [`tests/pr-description.test.mjs`](tests/pr-description.test.mjs) and [`tests/ai-trailer-alert.test.mjs`](tests/ai-trailer-alert.test.mjs) run the scripts of `ai-footer-strip.yml`, `release-reason.yml`, `pr-description.yml` and `ai-trailer-alert.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, scorecard-analysis against the Scorecard API's rules and against `scorecard.yml`, the runner input, the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
 
 ```bash
 go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
