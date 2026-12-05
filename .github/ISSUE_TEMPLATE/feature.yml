@@ -1,7 +1,7 @@
 # Adapted from the GitHub Docs issue-form examples (github/docs commit df6faa2, CC BY 4.0,
 # https://creativecommons.org/licenses/by/4.0/) and vitejs/vite .github/ISSUE_TEMPLATE/feature_request.yml
 # (commit e205e30, MIT, Copyright (c) 2019-present, VoidZero Inc. and Vite contributors;
-# notice in THIRD_PARTY.md). Modified: type set to the account's Feature type, no labels, Vite links removed.
+# notice in THIRD_PARTY.md). Modified: type set to the account's Feature type, no labels, Vite links removed, conduct link relative to the repository.
 name: Feature request
 description: Propose a new feature or a change to an existing one.
 type: Feature
@@ -40,7 +40,7 @@ body:
       label: Validations
       description: Before submitting the issue, please make sure you do the following
       options:
-        - label: Follow our [Code of Conduct](https://github.com/pacocartones/.github/blob/main/CODE_OF_CONDUCT.md).
+        - label: Follow this repository's [Code of Conduct](../community).
           required: true
         - label: Check that there isn't already an issue that request the same feature to avoid creating a duplicate.
           required: true
