@@ -25,3 +25,6 @@ jobs:
         Leon Marcos <261010486+LeonMAG@users.noreply.github.com>
       # The reusable's default, plus the second maintainer's login and its noreply without the account number.
       maintainer-patterns: '^(maintainer|agent:.*)$|@hq\.local$|^leonmag$|(^|\+)leonmag@users\.noreply\.github\.com$'
+      # The second maintainer's login and numeric account id, so the titles of their pull requests are checked too (rule 4).
+      extra-logins: LeonMAG
+      extra-ids: '261010486'
