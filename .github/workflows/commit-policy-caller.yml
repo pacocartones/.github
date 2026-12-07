@@ -29,4 +29,5 @@ jobs:
       extra-logins: LeonMAG
       extra-ids: '261010486'
       # Every maintainer commit except docs:, chore: and merge commits says why in a body (rule 5).
-      require-body: 'true'
+      # An expression, because actionlint reads a quoted 'true' as a boolean and the input is a string.
+      require-body: ${{ 'true' }}
