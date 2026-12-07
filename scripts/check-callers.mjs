@@ -36,7 +36,7 @@ export const REPOS = [
   { name: 'free-llm-api-hub', url: 'https://github.com/pacocartones/free-llm-api-hub.git', required: ['commit-policy', 'not-blocked', 'release-reason'] },
   {
     name: 'market-data-sanity-checker', url: 'https://github.com/pacocartones/market-data-sanity-checker.git',
-    required: ['ai-footer-strip', 'codeql', 'commit-policy', 'not-blocked', 'pr-description', 'release-reason'],
+    required: ['ai-footer-strip', 'ai-trailer-alert', 'codeql', 'commit-policy', 'not-blocked', 'pr-description', 'release-reason', 'scorecard-analysis'],
   },
 ];
 

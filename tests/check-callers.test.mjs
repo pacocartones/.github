@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { anonymousEnv, checkCallers, repoLinks, workflowCalls } from '../scripts/check-callers.mjs';
+import { REPOS, anonymousEnv, checkCallers, repoLinks, workflowCalls } from '../scripts/check-callers.mjs';
 
 const BASE = mkdtempSync(join(tmpdir(), 'check-callers-test-'));
 const HUB = join(BASE, 'hub');
@@ -141,6 +141,20 @@ test('a missing required caller fails and an extra caller is information', async
   assert.equal(extra.code, 0);
   assert.deepEqual(extra.errors, []);
   assert.ok(extra.infos.some((l) => l.endsWith('also calls not-blocked.yml (not in its required list)')));
+});
+
+test('market-data-sanity-checker must call ai-trailer-alert and scorecard-analysis, in a sorted list', async () => {
+  const entry = REPOS.find((r) => r.name === 'market-data-sanity-checker');
+  assert.ok(entry, 'market-data-sanity-checker is in REPOS');
+  assert.deepEqual(entry.required, [...entry.required].sort(), 'the required list is sorted');
+  // A fake caller with that required list and the GOOD_CALLS files (verify and not-blocked only):
+  // both workflows must be reported missing, so removing either name from the entry fails here.
+  const r = await run([caller(GOOD_CALLS(), entry.required)]);
+  assert.equal(r.code, 1);
+  const missing = r.errors.map((l) => l.replace(/^error: caller-\d+ \.github\/workflows missing a caller of /, ''));
+  for (const name of ['ai-trailer-alert', 'scorecard-analysis']) {
+    assert.ok(missing.includes(`${name}.yml`), `${name} is required: ${r.errors.join('\n')}`);
+  }
 });
 
 test('a link to a missing path or heading fails; code blocks, inline code and CHANGELOG.md are not read', async () => {
