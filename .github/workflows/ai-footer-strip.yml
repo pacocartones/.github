@@ -99,7 +99,7 @@ jobs:
           maintainer=0
           if [ -n "$MAINTAINER_ID" ] && [ "$AUTHOR_ID" = "$MAINTAINER_ID" ]; then maintainer=1; fi
           read -r -a extra_ids <<< "${EXTRA_IDS:-}"
-          for extra_id in "${extra_ids[@]}"; do
+          for extra_id in ${extra_ids[@]+"${extra_ids[@]}"}; do
             if [[ $extra_id =~ ^[0-9]+$ ]] && [ "$AUTHOR_ID" = "$extra_id" ]; then maintainer=1; fi
           done
           if [ "$maintainer" -eq 0 ]; then
