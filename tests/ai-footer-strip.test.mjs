@@ -387,6 +387,13 @@ test('the extra-ids input defaults to empty and reaches the script only through 
   assert.equal((WORKFLOW.match(/inputs\.extra-ids/g) ?? []).length, 5, 'the four conditions and the env line');
 });
 
+// Under set -u, bash before 4.4 stops on "${extra_ids[@]}" of an empty array as an unbound
+// variable; bash 5 does not, so the tests that run the step cannot show it: pin the guarded form.
+test('the loop over EXTRA_IDS uses the guarded array expansion, safe under set -u on old bash', () => {
+  assert.ok(WORKFLOW.includes('for extra_id in ${extra_ids[@]+"${extra_ids[@]}"}; do'), 'the guarded form is there');
+  assert.ok(!WORKFLOW.includes('in "${extra_ids[@]}"'), 'the bare form is gone');
+});
+
 test('the maintainer-id input defaults to 253313177 and reaches the script only through env', () => {
   assert.match(WORKFLOW, /\n {6}maintainer-id:\n(?: {8}.*\n)*? {8}type: string\n(?: {8}.*\n)*? {8}default: '253313177'\n/);
   assert.match(WORKFLOW, /\n {6}AUTHOR_ID: .*\n {6}MAINTAINER_ID: \$\{\{ inputs\.maintainer-id \}\}\n/);

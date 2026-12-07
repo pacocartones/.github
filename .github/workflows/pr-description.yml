@@ -88,7 +88,7 @@ jobs:
           fi
 
           # The AI footer, matched case-insensitively anywhere in the description.
-          footer='generated (with|by):?[[:space:]]+[_*[]*(claude|chatgpt|copilot|codex|gemini|cursor|an? ai)([^a-z0-9]|$)|co-authored-by:[[:space:]]*(claude|gpt|chatgpt|copilot|codebuff|gemini|cursor|aider|devin|codex|anthropic|openai|agent:)'
+          footer='generated (with|by):?[[:space:]]+[_*[]*(claude|chatgpt|copilot|codex|gemini|cursor|an? ai)([^a-z]|$)|co-authored-by:[[:space:]]*(claude|gpt|chatgpt|copilot|codebuff|gemini|cursor|aider|devin|codex|anthropic|openai|agent:)'
 
           # The current description, read through the API, never from the event: ai-footer-strip
           # edits the body with GITHUB_TOKEN, which starts no new run, and a rerun reads the old

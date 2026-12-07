@@ -49,7 +49,7 @@ jobs:
           short=${SHA:0:7}
 
           # The account's AI footer pattern, as in commit-policy.yml, matched case-insensitively.
-          ai_pattern='generated (with|by):?[[:space:]]+[_*[]*(claude|chatgpt|copilot|codex|gemini|cursor|an? ai)([^a-z0-9]|$)|co-authored-by:[[:space:]]*(claude|gpt|chatgpt|copilot|codebuff|gemini|cursor|aider|devin|codex|anthropic|openai|agent:)|🤖'
+          ai_pattern='generated (with|by):?[[:space:]]+[_*[]*(claude|chatgpt|copilot|codex|gemini|cursor|an? ai)([^a-z]|$)|co-authored-by:[[:space:]]*(claude|gpt|chatgpt|copilot|codebuff|gemini|cursor|aider|devin|codex|anthropic|openai|agent:)|🤖'
 
           # The message, read through the API into a file; gh's output and errors stay in files.
           pause=${PAUSE:-5}
