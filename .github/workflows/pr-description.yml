@@ -5,7 +5,7 @@ name: PR description
 # with/by <tool>" line or a "Co-authored-by: <AI tool or agent>" trailer. The maintainer is the
 # pull request author whose numeric account id equals `maintainer-id` (a renamed account keeps its
 # id), or whose login equals `maintainer-login` or one of the `extra-logins` (compared
-# case-insensitively), as in rule 4 of commit-policy.yml. Any other pull request passes at once:
+# case-insensitively; by default the second maintainer's), as in rule 4 of commit-policy.yml. Any other pull request passes at once:
 # outside contributors keep their own attribution choices, as in rule 2 of commit-policy.yml.
 # Permissions: pull-requests: read, to read the description. No checkout, no code from the pull
 # request runs.
@@ -29,9 +29,9 @@ on:
         type: string
         default: '253313177'
       extra-logins:
-        description: Space-separated GitHub logins of more maintainers (compared case-insensitively), whose pull requests are checked too. Default empty.
+        description: Space-separated GitHub logins of more maintainers (compared case-insensitively), whose pull requests are checked too. The default is the second maintainer's login; empty leaves only maintainer-login and maintainer-id.
         type: string
-        default: ''
+        default: LeonMAG
       runner:
         description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
         type: string

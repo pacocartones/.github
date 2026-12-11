@@ -8,8 +8,8 @@ name: AI footer strip
 # blank lines between) also goes if a blank line or the start of the body precedes it.
 # Nothing else in the text changes (a Co-Authored-By line stays).
 # A maintainer account is matched by its numeric id (the `maintainer-id` input, by default
-# 253313177, or one of the space-separated `extra-ids`, by default none), not its login: a
-# renamed account keeps its id. Text by any other account is never edited.
+# 253313177, or one of the space-separated `extra-ids`, by default the second maintainer's
+# 261010486), not its login: a renamed account keeps its id. Text by any other account is never edited.
 # How the text is read: the job gets only ids, the event name, the repository and the URL.
 # No body or title goes into an expression, env, a command line argument, the log, a notice or
 # the job summary, because the Actions log prints a step's environment and a public log keeps
@@ -37,9 +37,9 @@ on:
         type: string
         default: '253313177'
       extra-ids:
-        description: 'Space-separated numeric GitHub account ids of more maintainers (spaces only, no newlines): text written by one of these accounts is edited too, even after a rename of the login. Default empty: only maintainer-id.'
+        description: 'Space-separated numeric GitHub account ids of more maintainers (spaces only, no newlines): text written by one of these accounts is edited too, even after a rename of the login. The default is the second maintainer''s account id; empty leaves only maintainer-id.'
         type: string
-        default: ''
+        default: '261010486'
       runner:
         description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
         type: string
