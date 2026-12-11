@@ -145,6 +145,17 @@ test('a login in extra-logins, in any case: checked; one not in it is not', () =
   passes(run({ author: { login: 'leonmag', id: 7 }, extra: '', reads: [body(WITH_FOOTER)] }), /not a maintainer/);
 });
 
+test('with no caller input, the second maintainer\'s pull request is checked; an empty extra-logins turns that off', () => {
+  const extra = WORKFLOW.match(/\n {6}extra-logins:\n(?: {8}.*\n)*? {8}default: (.*)\n/)[1];
+  assert.equal(extra, 'LeonMAG');
+  for (const login of ['LeonMAG', 'leonmag']) {
+    fails(run({ author: { login, id: 261010486 }, extra, reads: [body(WITH_FOOTER)] }), /AI footer/);
+    passes(run({ author: { login, id: 261010486 }, extra, reads: [body(CLEAN)] }));
+  }
+  passes(run({ author: { login: 'leonmag2', id: 7 }, extra, reads: [body(WITH_FOOTER)] }), /not a maintainer/);
+  passes(run({ author: { login: 'LeonMAG', id: 261010486 }, extra: '', reads: [body(WITH_FOOTER)] }), /not a maintainer/);
+});
+
 test('an empty maintainer-id leaves only the logins', () => {
   passes(run({ author: { login: 'renamed-paco', id: 253313177 }, id: '', reads: [body(WITH_FOOTER)] }), /not a maintainer/);
 });
@@ -242,12 +253,13 @@ test('no checkout, the job name, the inputs and the narrowest permissions', () =
   assert.match(WORKFLOW, /\npermissions: \{\}\n/);
   assert.match(WORKFLOW, /\n {6}maintainer-login:\n(?: {8}.*\n)* {8}default: pacocartones\n/);
   assert.match(WORKFLOW, /\n {6}maintainer-id:\n(?: {8}.*\n)* {8}default: '253313177'\n/);
-  assert.match(WORKFLOW, /\n {6}extra-logins:\n(?: {8}.*\n)* {8}default: ''\n/);
+  assert.match(WORKFLOW, /\n {6}extra-logins:\n(?: {8}.*\n)* {8}default: LeonMAG\n/);
 });
 
-test('the caller: the trigger types, its permission and the second maintainer', () => {
+test('the caller: the trigger types, its permission, and no input (the second maintainer is the default)', () => {
   assert.match(CALLER, /\n {4}types: \[opened, edited, synchronize, reopened\]\n/);
   assert.match(CALLER, /\npermissions: \{\}\n/);
   assert.match(CALLER, /\n {2}pr-description:\n {4}permissions:\n {6}pull-requests: read\n {4}uses: \.\/\.github\/workflows\/pr-description\.yml\n/);
-  assert.match(CALLER, /\n {4}with:\n {6}# The second maintainer's login, so their pull requests are checked too\.\n {6}extra-logins: LeonMAG\n/);
+  assert.doesNotMatch(CALLER, /^ {4}with:/m);
+  assert.doesNotMatch(CALLER, /LeonMAG/i);
 });

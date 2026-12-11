@@ -346,9 +346,26 @@ test('an empty maintainer-id edits nobody and makes no API call', () => {
   }
 });
 
-test('this repository\'s caller passes the second maintainer\'s id', () => {
+test('this repository\'s caller passes no input: the second maintainer\'s id comes from the default', () => {
   const caller = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../.github/workflows/ai-footer-caller.yml'), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(caller, /\n {4}uses: \.\/\.github\/workflows\/ai-footer-strip\.yml\n {4}with:\n(?: {6}#.*\n)? {6}extra-ids: '261010486'\n/);
+  assert.match(caller, /\n {4}uses: \.\/\.github\/workflows\/ai-footer-strip\.yml\n/);
+  assert.doesNotMatch(caller, /^ {4}with:/m);
+  assert.doesNotMatch(caller, /261010486/);
+});
+
+// The default extra-ids, as the workflow declares it: what a caller that passes no input gets.
+const DEFAULT_EXTRA_IDS = WORKFLOW.match(/\n {6}extra-ids:\n(?: {8}.*\n)*? {8}default: '([^']*)'\n/)[1];
+
+test('with no caller input, the second maintainer\'s text is edited; an empty extra-ids turns that off', () => {
+  const body = 'Hi.\n\nGenerated with Claude Code';
+  const second = run({ body, authorId: '261010486', extraIds: DEFAULT_EXTRA_IDS });
+  assert.equal(second.code, 0, second.out);
+  assert.deepEqual(second.payload, { body: 'Hi.' }, 'the second maintainer\'s account is edited');
+  assert.notEqual(run({ body, extraIds: DEFAULT_EXTRA_IDS }).payload, null, 'the maintainer-id account too');
+  for (const authorId of ['12345678', '26101048', '2610104860']) {
+    assert.deepEqual(run({ body, authorId, extraIds: DEFAULT_EXTRA_IDS }).calls, [], `author ${authorId}: no API call`);
+  }
+  assert.deepEqual(run({ body, authorId: '261010486', extraIds: '' }).calls, [], 'empty extra-ids: only maintainer-id');
 });
 
 // extra-ids: more maintainer accounts, by numeric id; any other account is still never edited.
@@ -381,8 +398,9 @@ test('with extra-ids, any other account is still never edited', () => {
   assert.deepEqual(run({ body, authorId: '', maintainerId: '', extraIds: '' }).calls, [], 'no ids at all: no API call');
 });
 
-test('the extra-ids input defaults to empty and reaches the script only through env', () => {
-  assert.match(WORKFLOW, /\n {6}extra-ids:\n(?: {8}.*\n)*? {8}type: string\n(?: {8}.*\n)*? {8}default: ''\n/);
+test('the extra-ids input defaults to the second maintainer\'s id and reaches the script only through env', () => {
+  assert.match(WORKFLOW, /\n {6}extra-ids:\n(?: {8}.*\n)*? {8}type: string\n(?: {8}.*\n)*? {8}default: '261010486'\n/);
+  assert.equal(DEFAULT_EXTRA_IDS, '261010486');
   assert.match(WORKFLOW, /\n {6}MAINTAINER_ID: \$\{\{ inputs\.maintainer-id \}\}\n {6}EXTRA_IDS: \$\{\{ inputs\.extra-ids \}\}\n/);
   assert.equal((WORKFLOW.match(/inputs\.extra-ids/g) ?? []).length, 5, 'the four conditions and the env line');
 });

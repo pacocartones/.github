@@ -22,6 +22,4 @@ jobs:
       issues: write
       pull-requests: write
     uses: ./.github/workflows/ai-footer-strip.yml
-    with:
-      # The second maintainer's numeric account id, so a footer in their text is removed too.
-      extra-ids: '261010486'
+    # No inputs: the second maintainer's account id is the reusable's default extra-ids.

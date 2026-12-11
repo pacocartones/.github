@@ -14,6 +14,4 @@ jobs:
     permissions:
       pull-requests: read
     uses: ./.github/workflows/pr-description.yml
-    with:
-      # The second maintainer's login, so their pull requests are checked too.
-      extra-logins: LeonMAG
+    # No inputs: the second maintainer's login is the reusable's default extra-logins.
