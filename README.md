@@ -411,7 +411,7 @@ Without the variable, or without the input, it keeps `ubuntu-latest`. In a `sche
 - Register a self-hosted runner on each private repository that uses it, never for the whole account or an organization, so no other repository can send jobs to it.
 - Never call these workflows with a self-hosted runner from a `pull_request_target` workflow; `runs-on` forces `ubuntu-latest` for that event anyway.
 - A value that is not valid JSON makes the run fail before any step, with GitHub's own error about evaluating `runs-on` (`fromJSON`). No step of the workflow can print another message.
-- Requirements of a self-hosted runner for these workflows: `bash` first on `PATH` (on Windows, Git for Windows' `C:\Program Files\Git\bin` before `C:\Windows\System32`, whose `bash.exe` is WSL's and fails), plus `jq`, `perl` and `gh` on `PATH` (Git for Windows ships `perl` but not `jq`). Node comes from `actions/setup-node`. Every `run:` step of these workflows uses `bash`.
+- Requirements of a self-hosted runner for these workflows: `bash` first on `PATH` (on Windows, Git for Windows' `C:\Program Files\Git\bin` before `C:\Windows\System32`, whose `bash.exe` is WSL's and fails), plus `jq`, `perl` and `gh` on `PATH` (Git for Windows ships `perl` but not `jq`), and `shellcheck` on `PATH` for `verify` only when the caller sets `shellcheck: true`. Node comes from `actions/setup-node`. Every `run:` step of these workflows uses `bash`.
 
 ## Pinning by SHA
 
