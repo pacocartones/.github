@@ -42,7 +42,7 @@ Depending on the reason for removal or resignation, a Maintainer may be converte
 to Emeritus status. Emeritus Maintainers are recognized for their past contributions
 and may still be consulted on project matters, but do not have merge access.
 Emeritus Maintainers are listed in [MAINTAINERS.md](./MAINTAINERS.md)
-under a separate Emeritus section.
+under a separate Emeritus section when there are any.
 
 ## Code of Conduct
 

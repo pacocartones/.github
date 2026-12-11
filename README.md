@@ -49,6 +49,7 @@ Also takes [`runner`](#runner-input).
 | `working-directory` | `.` | Directory with `package.json` and `package-lock.json`. |
 | `node-version-file` | `.nvmrc` | File that pins the Node version, relative to the repository root. |
 | `extra-commands` | `''` | Shell commands run last in `working-directory` (bash, stops at the first error). |
+| `shellcheck` | `false` | When `true`, runs `shellcheck -S warning` on every `*.sh` file tracked in the repository (`git ls-files '*.sh'`, from the root) before `npm ci`, and fails on any warning. Uses the `shellcheck` that GitHub-hosted Ubuntu runners ship; a self-hosted [`runner`](#runner-input) needs it on `PATH`, or the step fails. |
 
 Permissions: `contents: read`.
 
@@ -410,7 +411,7 @@ Without the variable, or without the input, it keeps `ubuntu-latest`. In a `sche
 - Register a self-hosted runner on each private repository that uses it, never for the whole account or an organization, so no other repository can send jobs to it.
 - Never call these workflows with a self-hosted runner from a `pull_request_target` workflow; `runs-on` forces `ubuntu-latest` for that event anyway.
 - A value that is not valid JSON makes the run fail before any step, with GitHub's own error about evaluating `runs-on` (`fromJSON`). No step of the workflow can print another message.
-- Requirements of a self-hosted runner for these workflows: `bash` first on `PATH` (on Windows, Git for Windows' `C:\Program Files\Git\bin` before `C:\Windows\System32`, whose `bash.exe` is WSL's and fails), plus `jq`, `perl` and `gh` on `PATH` (Git for Windows ships `perl` but not `jq`). Node comes from `actions/setup-node`. Every `run:` step of these workflows uses `bash`.
+- Requirements of a self-hosted runner for these workflows: `bash` first on `PATH` (on Windows, Git for Windows' `C:\Program Files\Git\bin` before `C:\Windows\System32`, whose `bash.exe` is WSL's and fails), plus `jq`, `perl` and `gh` on `PATH` (Git for Windows ships `perl` but not `jq`), and `shellcheck` on `PATH` for `verify` only when the caller sets `shellcheck: true`. Node comes from `actions/setup-node`. Every `run:` step of these workflows uses `bash`.
 
 ## Pinning by SHA
 
@@ -468,7 +469,7 @@ Maintainers and governance: [MAINTAINERS.md](MAINTAINERS.md), [GOVERNANCE.md](GO
 npm test
 ```
 
-[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs), [`tests/release-reason.test.mjs`](tests/release-reason.test.mjs), [`tests/pr-description.test.mjs`](tests/pr-description.test.mjs) and [`tests/ai-trailer-alert.test.mjs`](tests/ai-trailer-alert.test.mjs) run the scripts of `ai-footer-strip.yml`, `release-reason.yml`, `pr-description.yml` and `ai-trailer-alert.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, scorecard-analysis against the Scorecard API's rules and against `scorecard.yml`, the runner input, the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
+[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs), [`tests/release-reason.test.mjs`](tests/release-reason.test.mjs), [`tests/pr-description.test.mjs`](tests/pr-description.test.mjs) and [`tests/ai-trailer-alert.test.mjs`](tests/ai-trailer-alert.test.mjs) run the scripts of `ai-footer-strip.yml`, `release-reason.yml`, `pr-description.yml` and `ai-trailer-alert.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, scorecard-analysis against the Scorecard API's rules and against `scorecard.yml`, the runner input, the `shellcheck` input of `verify.yml` (its script run with a fake `shellcheck`), the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
 
 ```bash
 go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
