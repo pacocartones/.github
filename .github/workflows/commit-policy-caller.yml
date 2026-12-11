@@ -20,14 +20,8 @@ jobs:
       contents: read
     uses: ./.github/workflows/commit-policy.yml
     with:
-      # The second maintainer's verified commit identity (GitHub noreply), so their commits are checked as maintainer commits.
-      extra-identities: |
-        Leon Marcos <261010486+LeonMAG@users.noreply.github.com>
-      # The reusable's default, plus the second maintainer's login and its noreply without the account number.
-      maintainer-patterns: '^(maintainer|agent:.*)$|@hq\.local$|^leonmag$|(^|\+)leonmag@users\.noreply\.github\.com$'
-      # The second maintainer's login and numeric account id, so the titles of their pull requests are checked too (rule 4).
-      extra-logins: LeonMAG
-      extra-ids: '261010486'
+      # The second maintainer's identities (extra-identities, maintainer-patterns, extra-logins, extra-ids)
+      # are the reusable's defaults, so only what differs from them is passed here.
       # Every maintainer commit except docs:, chore: and merge commits says why in a body (rule 5).
       # An expression, because actionlint reads a quoted 'true' as a boolean and the input is a string.
       require-body: ${{ 'true' }}

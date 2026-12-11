@@ -33,6 +33,8 @@ function inputDefault(name) {
 
 const SCRIPT = policyScript(WORKFLOW);
 const PACO = { name: 'Paco Cartones', email: '253313177+pacocartones@users.noreply.github.com' };
+// The second maintainer (MAINTAINERS.md), by their GitHub noreply identity: a default of the workflow.
+const LEON = { name: 'Leon Marcos', email: '261010486+LeonMAG@users.noreply.github.com' };
 
 function run({ name, email, message = 'change', branch, headRepo = 'pacocartones/repo', prAuthor = 'someone', prAuthorId, maintainerId, extraLogins, extraIds, pr = true, extraIdentities, title, titlePattern, noEventFile = false, requireBody, mergeMessage }) {
   const dir = mkdtempSync(join(tmpdir(), 'commit-policy-'));
@@ -93,8 +95,45 @@ test('the inputs default to the maintainer identity and the branch naming rule',
   assert.equal(inputDefault('branch-pattern'),
     `^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|${version})-)+([a-z0-9]+|${version})|[a-z0-9]+|${version})|release/${version}` +
     `|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main)$`);
-  assert.equal(inputDefault('maintainer-patterns'), String.raw`^(maintainer|agent:.*)$|@hq\.local$`);
-  assert.equal(inputDefault('extra-identities'), '');
+  assert.equal(inputDefault('maintainer-patterns'),
+    String.raw`^(maintainer|agent:.*)$|@hq\.local$|^leonmag$|(^|\+)leonmag@users\.noreply\.github\.com$`);
+  assert.equal(inputDefault('extra-identities'), `${LEON.name} <${LEON.email}>`);
+});
+
+test('with no caller input, a commit by the second maintainer\'s noreply identity is a maintainer commit', () => {
+  const clean = run({ ...LEON, message: 'feat: add a thing\n\nBody.' });
+  assert.equal(clean.code, 0, clean.out);
+  assert.match(clean.out, /commit policy: ok/);
+  const trailer = run({ ...LEON, message: 'fix: thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>' });
+  assert.equal(trailer.code, 1, trailer.out);
+  assert.match(trailer.out, /AI attribution in a maintainer commit/);
+  assert.doesNotMatch(trailer.out, /Maintainer identity/);
+  const body = run({ ...LEON, message: 'feat: add a thing', requireBody: 'true' });
+  assert.equal(body.code, 1, body.out);
+  assert.match(body.out, /Commit body/);
+});
+
+test('with no caller input, the second maintainer\'s name, login or noreply with another pair fails on identity', () => {
+  for (const id of [
+    { name: LEON.name, email: 'leon@example.com' },
+    { name: 'LeonMAG', email: 'leon@example.com' },
+    { name: 'Someone', email: 'leonmag@users.noreply.github.com' },
+    { name: 'Someone', email: LEON.email },
+    { name: 'leon marcos', email: LEON.email },
+  ]) {
+    const r = run(id);
+    assert.equal(r.code, 1, `${id.name} <${id.email}>\n${r.out}`);
+    assert.match(r.out, /Maintainer identity/);
+    assert.ok(r.out.includes(`use '${PACO.name} <${PACO.email}>' or '${LEON.name} <${LEON.email}>'`), r.out);
+  }
+});
+
+test('a caller that sets extra-identities replaces the default pair', () => {
+  const r = run({ ...LEON, extraIdentities: 'Bea Example <bea@example.com>' });
+  assert.equal(r.code, 1, 'the default pair no longer counts, but the noreply still looks like a maintainer');
+  assert.match(r.out, /Maintainer identity/);
+  assert.equal(run({ ...LEON, extraIdentities: `${LEON.name} <${LEON.email}>\n${LEON.name} <leon@example.com>` }).code, 0, 'a caller lists the default pair next to another address');
+  assert.equal(run({ name: LEON.name, email: 'leon@example.com', extraIdentities: `${LEON.name} <${LEON.email}>\n${LEON.name} <leon@example.com>` }).code, 0);
 });
 
 // One table of real branch names (public repositories of the account, last 30 days): every one the
@@ -241,7 +280,10 @@ test('tool and agent identities count as maintainer commits and fail unless they
 });
 
 test('the default patterns do not catch names or addresses that only contain the words', () => {
-  for (const id of [{ name: 'Maintainer Team', email: 'team@example.com' }, { name: 'Ana', email: 'ana@hq.local.example.com' }, { name: 'Reagent:x', email: 'r@example.com' }]) {
+  for (const id of [
+    { name: 'Maintainer Team', email: 'team@example.com' }, { name: 'Ana', email: 'ana@hq.local.example.com' }, { name: 'Reagent:x', email: 'r@example.com' },
+    { name: 'leonmag2', email: 'l@example.com' }, { name: 'Ana', email: 'xleonmag@users.noreply.github.com' },
+  ]) {
     const r = run(id);
     assert.equal(r.code, 0, `${id.name} <${id.email}>\n${r.out}`);
   }
@@ -409,19 +451,24 @@ test('an empty maintainer-id or an event without an id leaves only the login', (
   assert.equal(run({ ...PACO, prAuthor: 'someone', prAuthorId: null, title: 'add a thing' }).code, 0, 'a null id is no id');
 });
 
-// Rule 4 with more maintainers: extra-logins (any case) and extra-ids, both empty by default.
-test('extra-logins and extra-ids default to empty and reach the script through env', () => {
-  assert.equal(inputDefault('extra-logins'), '');
-  assert.equal(inputDefault('extra-ids'), '');
+// Rule 4 with more maintainers: extra-logins (any case) and extra-ids, by default the second maintainer.
+test('extra-logins and extra-ids default to the second maintainer and reach the script through env', () => {
+  assert.equal(inputDefault('extra-logins'), 'LeonMAG');
+  assert.equal(inputDefault('extra-ids'), '261010486');
   assert.match(WORKFLOW, /\n {10}EXTRA_LOGINS: \$\{\{ inputs\.extra-logins \}\}\n {10}EXTRA_IDS: \$\{\{ inputs\.extra-ids \}\}\n/);
   assert.equal(inputDefault('maintainer-login'), 'pacocartones', 'unchanged');
   assert.equal(inputDefault('maintainer-id'), '253313177', 'unchanged');
 });
 
-test('with the defaults, a second maintainer\'s pull request is not checked, as before', () => {
-  const r = run({ ...PACO, prAuthor: 'LeonMAG', prAuthorId: 261010486, title: 'add a thing' });
-  assert.equal(r.code, 0, r.out);
-  assert.doesNotMatch(r.out, /Pull request title/);
+test('with the defaults, the second maintainer\'s pull request title is checked, by login or by id', () => {
+  for (const [prAuthor, prAuthorId] of [['LeonMAG', 261010486], ['leonmag', undefined], ['leon-renamed', 261010486]]) {
+    const bad = run({ ...PACO, prAuthor, prAuthorId, title: 'add a thing' });
+    assert.equal(bad.code, 1, `${prAuthor} ${prAuthorId}\n${bad.out}`);
+    assert.match(bad.out, /Pull request title/);
+    assert.equal(run({ ...PACO, prAuthor, prAuthorId, title: 'fix: a thing' }).code, 0, `${prAuthor} ${prAuthorId}`);
+  }
+  const off = run({ ...PACO, prAuthor: 'LeonMAG', prAuthorId: 261010486, extraLogins: '', extraIds: '', title: 'add a thing' });
+  assert.equal(off.code, 0, `empty extra-logins and extra-ids leave only the owner\n${off.out}`);
 });
 
 test('a login of extra-logins, in any case, gets the title check', () => {
@@ -456,10 +503,11 @@ test('with extra-logins and extra-ids, other authors are still not checked', () 
   }
 });
 
-test('this repository\'s caller passes the second maintainer\'s login and id', () => {
+test('this repository\'s caller passes only what differs from the defaults', () => {
   const caller = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../.github/workflows/commit-policy-caller.yml'), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(caller, /\n {6}extra-logins: LeonMAG\n {6}extra-ids: '261010486'\n/);
-  assert.match(caller, /261010486\+LeonMAG@users\.noreply\.github\.com/, 'the same id as the noreply in extra-identities');
+  const inputs = [...caller.split('\n    with:\n')[1].matchAll(/^ {6}([a-z-]+):/gm)].map((m) => m[1]);
+  assert.deepEqual(inputs, ['require-body']);
+  assert.doesNotMatch(caller, /LeonMAG|261010486/i, 'the second maintainer comes from the defaults');
 });
 
 // Rule 5 (require-body, off by default): a maintainer commit other than docs, chore or a merge has a body.

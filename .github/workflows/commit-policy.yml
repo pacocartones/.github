@@ -6,9 +6,10 @@ name: Commit policy
 #     maintainer name and email, or exactly one of the `extra-identities` pairs. It looks
 #     like the maintainer when a name or email is the maintainer name or login, the
 #     maintainer email or the login's GitHub noreply address, a name or email of an
-#     `extra-identities` pair, or when it matches `maintainer-patterns` (by default the
-#     tool and agent identities "maintainer", "agent:*" and @hq.local, which must never
-#     author maintainer commits).
+#     `extra-identities` pair (by default the second maintainer's noreply identity), or when
+#     it matches `maintainer-patterns` (by default the tool and agent identities
+#     "maintainer", "agent:*" and @hq.local, which must never author maintainer commits,
+#     and the second maintainer's login and noreply address).
 #  2. Such a commit carries no AI co-author trailer or "generated with/by" footer.
 #     Other contributors keep their own identities and attribution choices.
 #  3. A pull request from a branch of the repository itself uses a branch name that
@@ -20,9 +21,10 @@ name: Commit policy
 #     maintainer is the pull request author whose numeric account id (.pull_request.user.id) equals
 #     `maintainer-id` or one of the space-separated `extra-ids`, so a renamed account still counts,
 #     or whose login equals `maintainer-login` or one of the space-separated `extra-logins`
-#     (compared case-insensitively); with no id to compare, or no id in the event, only the logins
-#     decide. The pattern is by default a Conventional Commits header with a type of the default
-#     branch-pattern, an optional (scope), an optional ! and ": <subject>". Other authors (outside
+#     (compared case-insensitively); the extra ones are by default the second maintainer's. With no
+#     id to compare, or no id in the event, only the logins decide. The pattern is by default a
+#     Conventional Commits header with a type of the default branch-pattern, an optional (scope),
+#     an optional ! and ": <subject>". Other authors (outside
 #     contributors, Dependabot, Apps) are not checked. The title is read from the event file, so a
 #     rerun reads the old title: the caller runs on `edited` for a corrected title.
 #  5. With `require-body` set to true (off by default), a maintainer commit (rule 1) other than a
@@ -49,25 +51,25 @@ on:
         type: string
         default: '253313177'
       extra-logins:
-        description: Space-separated GitHub logins of more maintainers (compared case-insensitively). For the title check (rule 4) a pull request by one of them is a maintainer's. Default empty.
+        description: Space-separated GitHub logins of more maintainers (compared case-insensitively). For the title check (rule 4) a pull request by one of them is a maintainer's. The default is the second maintainer's login; empty leaves only maintainer-login.
         type: string
-        default: ''
+        default: LeonMAG
       extra-ids:
-        description: Space-separated numeric GitHub account ids of more maintainers. For the title check (rule 4) a pull request whose author has exactly one of these ids is a maintainer's, even after a rename of the login. Default empty.
+        description: Space-separated numeric GitHub account ids of more maintainers. For the title check (rule 4) a pull request whose author has exactly one of these ids is a maintainer's, even after a rename of the login. The default is the second maintainer's account id; empty leaves only maintainer-id.
         type: string
-        default: ''
+        default: '261010486'
       branch-pattern:
         description: Extended regular expression that branch names must match. The default is standards v2 (type/short-slug in a-z, 0-9 and hyphens, dots only in a vX.Y.Z segment, or release/vX.Y.Z), plus the shared exemptions for tool branches (bot/*, codex-security/arp_<hex32>, changeset-release/main).
         type: string
         default: '^((feat|fix|docs|data|test|ci|chore|refactor)/((([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)-)+([a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|[a-z0-9]+|v[0-9]+\.[0-9]+\.[0-9]+)|release/v[0-9]+\.[0-9]+\.[0-9]+|bot/[a-z0-9][a-z0-9/-]*|codex-security/arp_[0-9a-f]{32}|changeset-release/main)$'
       maintainer-patterns:
-        description: Extended regular expression, matched case-insensitively against each author and committer name and email; a match also marks the commit as a maintainer commit. It catches tool or agent identities that must never author maintainer commits, so such a commit must use a maintainer identity. The default catches the names "maintainer" and "agent:*" and addresses ending in @hq.local. Empty matches nothing.
+        description: Extended regular expression, matched case-insensitively against each author and committer name and email; a match also marks the commit as a maintainer commit. It catches tool or agent identities that must never author maintainer commits, so such a commit must use a maintainer identity. The default catches the names "maintainer" and "agent:*", addresses ending in @hq.local, and the second maintainer's login as a name and its GitHub noreply address with or without the account number. A caller that sets it replaces the whole default. Empty matches nothing.
         type: string
-        default: '^(maintainer|agent:.*)$|@hq\.local$'
+        default: '^(maintainer|agent:.*)$|@hq\.local$|^leonmag$|(^|\+)leonmag@users\.noreply\.github\.com$'
       extra-identities:
-        description: Newline-separated "Name <email>" pairs that are also valid maintainer identities (for example a second maintainer, one line per address). Their names and emails also mark a commit as a maintainer commit. Default empty.
+        description: Newline-separated "Name <email>" pairs that are also valid maintainer identities (for example a second maintainer, one line per address). Their names and emails also mark a commit as a maintainer commit. The default is the second maintainer's GitHub noreply identity; a caller that sets it replaces the default, so it lists that identity too if it still counts. Empty leaves only the maintainer pair.
         type: string
-        default: ''
+        default: 'Leon Marcos <261010486+LeonMAG@users.noreply.github.com>'
       title-pattern:
         description: 'Extended regular expression that the title of a pull request opened by the maintainer (maintainer-id or maintainer-login) must match, as one string. The default is a Conventional Commits header with a type of the default branch-pattern, an optional (scope) in a-z, 0-9, dot, underscore, slash and hyphen, an optional !, then ": " and a subject. Empty turns the title check off.'
         type: string

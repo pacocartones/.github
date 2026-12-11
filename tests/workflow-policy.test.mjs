@@ -13,7 +13,9 @@
 //   8. no expression (`${{ }}` anywhere, or an `if:` value) holds the body of an event: not even in
 //      `env:`, because the Actions log prints a step's environment and a public log keeps the text
 //      after it is edited. Titles and branch names go through `env:`; a body is read inside the step
-//      (with `gh api` into a file). See the rule for what it catches and what it does not.
+//      (with `gh api` into a file). See the rule for what it catches and what it does not;
+//   9. an e-mail address in the default of a reusable workflow's input is a GitHub noreply address
+//      (@users.noreply.github.com): the defaults reach every caller, so they never carry a personal address.
 // Plain line parsing, no YAML dependency: the workflows here are written in one consistent block style.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -253,6 +255,37 @@ test('the event-body rule catches each form it claims and leaves ids and titles 
   ];
   const found = expressions(sample).filter((x) => eventBody(x.expr)).map((x) => x.line).sort((a, b) => a - b);
   assert.deepEqual(found, [4, 8, 10, 12]);
+});
+
+/** The e-mail addresses in the `default:` lines of workflow_call inputs, as { line, email }. A regex-escaped address (`a@b\.c`) is not one. */
+const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+function defaultEmails(lines) {
+  const out = [];
+  lines.forEach((line, i) => {
+    if (!/^ {8}default:/.test(line)) return;
+    for (const [email] of code(line).matchAll(EMAIL)) out.push({ line: i + 1, email });
+  });
+  return out;
+}
+const NOREPLY = /^[0-9]+\+[A-Za-z0-9-]+@users\.noreply\.github\.com$/;
+
+test('an e-mail address in a reusable workflow default is a GitHub noreply address', () => {
+  const bad = [];
+  for (const { name, lines } of WORKFLOWS.filter((w) => REUSABLE.includes(w.name))) {
+    for (const { line, email } of defaultEmails(lines)) if (!NOREPLY.test(email)) bad.push(`${name}:${line} ${email}`);
+  }
+  assert.deepEqual(bad, [], 'a default reaches every caller: use the <id>+<login>@users.noreply.github.com address, and keep any other address in the caller');
+});
+
+test('the default e-mail rule finds plain and paired addresses and leaves regex-escaped ones alone', () => {
+  const sample = [
+    '      a:', '        default: 1+a@users.noreply.github.com', "        default: 'A B <2+b@users.noreply.github.com>'",
+    "        default: 'A B <a.b@example.com>'", '        default: x@mail.example.org', "        default: '@hq\\.local$|(^|\\+)a@users\\.noreply\\.github\\.com$'",
+    '        description: a@example.com in a description', '        default: none # a@example.com in a comment',
+  ];
+  const found = defaultEmails(sample);
+  assert.deepEqual(found.map((f) => f.line), [2, 3, 4, 5]);
+  assert.deepEqual(found.map((f) => NOREPLY.test(f.email)), [true, true, false, false]);
 });
 
 // The parsers above are what the rules stand on; check them on small inputs so a parsing slip cannot pass every rule silently.
