@@ -4,6 +4,7 @@ name: Verify
 # Node comes from the caller's .nvmrc. Lifecycle scripts are disabled on install, so
 # CI runs only the declared tooling. `npm test` and `npm run check` run when the
 # package.json defines them; `extra-commands` runs last, in the same directory.
+# With `shellcheck: true`, shellcheck checks the tracked *.sh files first.
 on:
   workflow_call:
     inputs:
@@ -23,6 +24,10 @@ on:
         description: 'JSON value for runs-on: a JSON string such as "ubuntu-latest", or a JSON array of labels such as ["self-hosted","windows"]. Used only in private repositories; public repositories always run on ubuntu-latest.'
         type: string
         default: '"ubuntu-latest"'
+      shellcheck:
+        description: Run shellcheck -S warning on the repository's tracked *.sh files before installing, and fail on any warning. Uses the shellcheck on the runner's PATH.
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -41,6 +46,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # From the repository root, whatever working-directory says. GitHub-hosted Ubuntu
+      # images ship shellcheck; a self-hosted runner needs it on PATH.
+      - name: shellcheck
+        if: ${{ inputs.shellcheck }}
+        working-directory: .
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            echo "::error title=shellcheck::shellcheck is not on this runner's PATH; install it or set the shellcheck input to false."
+            exit 1
+          fi
+          count=$(git ls-files -- '*.sh' | wc -l)
+          if [ "$count" -eq 0 ]; then
+            echo "No tracked *.sh files; skipped."
+            exit 0
+          fi
+          shellcheck --version
+          git ls-files -z -- '*.sh' | xargs -0 shellcheck -S warning --
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ${{ inputs.node-version-file }}

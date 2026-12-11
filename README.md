@@ -49,6 +49,7 @@ Also takes [`runner`](#runner-input).
 | `working-directory` | `.` | Directory with `package.json` and `package-lock.json`. |
 | `node-version-file` | `.nvmrc` | File that pins the Node version, relative to the repository root. |
 | `extra-commands` | `''` | Shell commands run last in `working-directory` (bash, stops at the first error). |
+| `shellcheck` | `false` | When `true`, runs `shellcheck -S warning` on every `*.sh` file tracked in the repository (`git ls-files '*.sh'`, from the root) before `npm ci`, and fails on any warning. Uses the `shellcheck` that GitHub-hosted Ubuntu runners ship; a self-hosted [`runner`](#runner-input) needs it on `PATH`, or the step fails. |
 
 Permissions: `contents: read`.
 
@@ -468,7 +469,7 @@ Maintainers and governance: [MAINTAINERS.md](MAINTAINERS.md), [GOVERNANCE.md](GO
 npm test
 ```
 
-[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs), [`tests/release-reason.test.mjs`](tests/release-reason.test.mjs), [`tests/pr-description.test.mjs`](tests/pr-description.test.mjs) and [`tests/ai-trailer-alert.test.mjs`](tests/ai-trailer-alert.test.mjs) run the scripts of `ai-footer-strip.yml`, `release-reason.yml`, `pr-description.yml` and `ai-trailer-alert.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, scorecard-analysis against the Scorecard API's rules and against `scorecard.yml`, the runner input, the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
+[`tests/commit-policy.test.mjs`](tests/commit-policy.test.mjs) runs the script embedded in `commit-policy.yml` exactly as written there, against throwaway git repositories; [`tests/ai-footer-strip.test.mjs`](tests/ai-footer-strip.test.mjs), [`tests/release-reason.test.mjs`](tests/release-reason.test.mjs), [`tests/pr-description.test.mjs`](tests/pr-description.test.mjs) and [`tests/ai-trailer-alert.test.mjs`](tests/ai-trailer-alert.test.mjs) run the scripts of `ai-footer-strip.yml`, `release-reason.yml`, `pr-description.yml` and `ai-trailer-alert.yml` the same way, with a fake `gh`. The other files in [`tests/`](tests/) check the rest: labels-sync, not-blocked, scorecard-analysis against the Scorecard API's rules and against `scorecard.yml`, the runner input, the `shellcheck` input of `verify.yml` (its script run with a fake `shellcheck`), the workflow rules above, the community files and the callers check (against fake clones, no network). To lint locally:
 
 ```bash
 go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
